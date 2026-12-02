@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { Button } from "@/components/ui/Button";
 import { ErrorBanner, ProgressLoader } from "@/components/ui/States";
 import { SelfAnalysisView } from "@/components/analysis/SelfAnalysisView";
 import { api, ApiError } from "@/lib/api";
@@ -61,8 +62,13 @@ export default function SelfAnalysisPage() {
         title="Financial intelligence"
         subtitle={
           dataset
-            ? `Comprehensive analysis of ${dataset.original_filename}.`
+            ? `Standalone financial health, ratios, trends and strategic assessment for ${dataset.original_filename}.`
             : "Building your financial intelligence report."
+        }
+        actions={
+          <Link to={`/datasets/${datasetId}/analysis`}>
+            <Button size="sm">Switch mode</Button>
+          </Link>
         }
       />
 

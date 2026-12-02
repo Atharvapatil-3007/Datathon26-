@@ -10,9 +10,6 @@ import type {
   ChatResponse,
 } from "@/lib/types";
 
-// ---------------------------------------------------------------------------
-// Props
-// ---------------------------------------------------------------------------
 export interface ChatPanelProps {
   datasetId: string;
   datasetName?: string;
@@ -25,13 +22,9 @@ export interface ChatPanelProps {
   marketDatasetId?: string | null;
   marketDatasetName?: string | null;
   className?: string;
-  /** Optional storage key so the session survives navigating between pages. */
   storageKey?: string;
 }
 
-// ---------------------------------------------------------------------------
-// Small helpers
-// ---------------------------------------------------------------------------
 const MODE_LABEL: Record<string, string> = {
   self_analysis: "Self Financial Analysis",
   merger_partnership_analysis: "Merger / Partnership Analysis",
@@ -49,13 +42,13 @@ const CLASSIFICATION_LABEL: Record<AnswerClassification, string> = {
 };
 
 const CLASSIFICATION_COLOR: Record<AnswerClassification, string> = {
-  reported: "text-good border-good/40 bg-good/10",
-  calculated: "text-brand border-brand-muted/60 bg-brand-soft/40",
-  estimated: "text-warn border-warn/40 bg-warn/10",
-  scenario: "text-info border-info/40 bg-info/10",
+  reported: "text-good border-good/40 bg-good-soft",
+  calculated: "text-brand border-brand-muted/60 bg-brand-soft",
+  estimated: "text-warn border-warn/40 bg-warn-soft",
+  scenario: "text-info border-info/40 bg-info-soft",
   unavailable: "text-ink-faint border-line bg-bg-hover",
   informational: "text-ink-muted border-line bg-bg-soft",
-  refused: "text-bad border-bad/40 bg-bad/10",
+  refused: "text-bad border-bad/40 bg-bad-soft",
 };
 
 const CONFIDENCE_COLOR: Record<ChatConfidence, string> = {
@@ -76,9 +69,6 @@ function storageAvailable(): boolean {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Chat panel
-// ---------------------------------------------------------------------------
 export function ChatPanel({
   datasetId,
   datasetName,
@@ -106,14 +96,12 @@ export function ChatPanel({
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  // Load persisted session id if any.
   useEffect(() => {
     if (!storageAvailable()) return;
     const existing = window.localStorage.getItem(sessionStorageKey);
     if (existing) setSessionId(existing);
   }, [sessionStorageKey]);
 
-  // Fetch history if we already have a session.
   useEffect(() => {
     if (!sessionId) {
       setMessages([]);
@@ -124,14 +112,12 @@ export function ChatPanel({
       .chatSession(sessionId, ctrl.signal)
       .then((data) => setMessages(data.messages))
       .catch(() => {
-        // Session may have expired or been cleared server-side.
         if (storageAvailable()) window.localStorage.removeItem(sessionStorageKey);
         setSessionId(null);
       });
     return () => ctrl.abort();
   }, [sessionId, sessionStorageKey]);
 
-  // Fetch starter suggestions when context changes.
   useEffect(() => {
     if (!datasetId) return;
     const ctrl = new AbortController();
@@ -162,7 +148,6 @@ export function ChatPanel({
     messages.length,
   ]);
 
-  // Auto-scroll to newest message.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -176,7 +161,6 @@ export function ChatPanel({
     setInput("");
     setSending(true);
 
-    // Optimistically push the user message so the UI feels snappy.
     const now = new Date().toISOString();
     const userMsg: ChatMessage = {
       role: "user",
@@ -203,7 +187,6 @@ export function ChatPanel({
         market_display_name: marketDatasetName ?? null,
       });
 
-      // Persist session id for reuse across page navigations.
       if (response.session_id && response.session_id !== sessionId) {
         setSessionId(response.session_id);
         if (storageAvailable()) {
@@ -211,7 +194,6 @@ export function ChatPanel({
         }
       }
 
-      // Append the assistant message to the local list.
       const assistantMsg: ChatMessage = {
         role: "assistant",
         text: response.answer,
@@ -230,7 +212,6 @@ export function ChatPanel({
           ? err.message
           : (err as Error).message ?? "Unknown error";
       setError(message);
-      // Roll back the optimistic user message so the user can retry.
       setMessages((prev) => prev.slice(0, -1));
     } finally {
       setSending(false);
@@ -265,14 +246,13 @@ export function ChatPanel({
     <section
       className={clsx(
         "card flex flex-col overflow-hidden",
-        // ~640px on tall screens keeps the panel a proper conversation area
-        "h-[640px] max-h-[80vh]",
+        "h-[600px] max-h-[80vh]",
         className,
       )}
       aria-label="Dataset Intelligence Assistant"
     >
       <ChatHeader
-        title="Financial Intelligence Assistant"
+        title="Dataset Intelligence Assistant"
         modeTitle={modeTitle}
         datasetName={datasetName}
         secondaryName={secondaryDatasetName}
@@ -283,7 +263,7 @@ export function ChatPanel({
 
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto px-4 py-4 space-y-4 bg-bg-soft/40"
+        className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4 bg-bg-soft"
       >
         {messages.length === 0 && !sending && (
           <EmptyIntro
@@ -309,14 +289,14 @@ export function ChatPanel({
         )}
         {sending && <TypingIndicator />}
         {error && (
-          <div className="rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-xs text-bad">
+          <div className="rounded-lg border border-bad/40 bg-bad-soft px-3 py-2 text-xs text-bad">
             {error}
           </div>
         )}
       </div>
 
       {messages.length > 0 && suggestions.length > 0 && !sending && (
-        <div className="px-4 pt-3 pb-1 border-t border-line bg-bg-soft/60 flex flex-wrap gap-2">
+        <div className="px-4 py-2.5 border-t border-line bg-bg-card flex flex-wrap gap-1.5">
           {suggestions.slice(0, 4).map((s) => (
             <button
               key={s}
@@ -341,9 +321,6 @@ export function ChatPanel({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Header
-// ---------------------------------------------------------------------------
 function ChatHeader({
   title,
   modeTitle,
@@ -362,11 +339,11 @@ function ChatHeader({
   clearable: boolean;
 }) {
   return (
-    <header className="px-4 py-3 border-b border-line bg-bg-card">
+    <header className="px-4 sm:px-5 py-3.5 border-b border-line bg-bg-card">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="brand-mark !h-6 !w-6 !rounded-md">
+          <div className="flex items-center gap-2.5">
+            <span className="brand-mark !h-7 !w-7 !rounded-lg">
               <svg viewBox="0 0 32 32" className="text-brand h-4 w-4">
                 <path
                   d="M6 22 L12 14 L17 18 L26 8"
@@ -378,34 +355,29 @@ function ChatHeader({
                 <circle cx="26" cy="8" r="2.2" fill="currentColor" />
               </svg>
             </span>
-            <h3 className="heading-3">{title}</h3>
+            <div>
+              <h3 className="heading-3">{title}</h3>
+              <p className="text-[11px] text-ink-faint">
+                Evidence-grounded Q&amp;A · provenance tags preserved on every value
+              </p>
+            </div>
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
-            <span className="text-ink-faint">Mode:</span>
-            <span className="chip !bg-brand-soft/50 !border-brand-muted/50 !text-brand">
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
+            <span className="chip !bg-brand-soft !border-brand-muted/50 !text-brand">
               {modeTitle}
             </span>
             {datasetName && (
-              <>
-                <span className="text-ink-faint">·</span>
-                <span className="chip max-w-[220px] truncate" title={datasetName}>
-                  {datasetName}
-                </span>
-              </>
+              <span className="chip max-w-[220px] truncate" title={datasetName}>
+                {datasetName}
+              </span>
             )}
             {secondaryName && (
-              <span
-                className="chip max-w-[220px] truncate"
-                title={secondaryName}
-              >
+              <span className="chip max-w-[220px] truncate" title={secondaryName}>
                 vs {secondaryName}
               </span>
             )}
             {marketName && (
-              <span
-                className="chip max-w-[220px] truncate"
-                title={marketName}
-              >
+              <span className="chip max-w-[220px] truncate" title={marketName}>
                 mkt {marketName}
               </span>
             )}
@@ -413,21 +385,14 @@ function ChatHeader({
         </div>
         {clearable && (
           <button onClick={onClear} className="btn-ghost btn-xs">
-            Clear
+            Clear session
           </button>
         )}
       </div>
-      <p className="mt-2 text-[11px] text-ink-faint">
-        Answers are grounded in the uploaded dataset. Values are labelled
-        reported, calculated, scenario or estimated so you can verify them.
-      </p>
     </header>
   );
 }
 
-// ---------------------------------------------------------------------------
-// Empty state
-// ---------------------------------------------------------------------------
 function EmptyIntro({
   modeTitle,
   datasetName,
@@ -440,7 +405,7 @@ function EmptyIntro({
   onPick: (q: string) => void;
 }) {
   return (
-    <div className="text-center pt-6 pb-2">
+    <div className="text-center pt-6 pb-2 max-w-2xl mx-auto">
       <div className="mx-auto brand-mark mb-3">
         <svg viewBox="0 0 24 24" fill="none">
           <path
@@ -451,19 +416,19 @@ function EmptyIntro({
           />
         </svg>
       </div>
-      <p className="text-sm text-ink font-medium">
-        Ask a question about {datasetName ?? "this dataset"}
+      <p className="text-sm text-ink font-semibold">
+        Interrogate {datasetName ?? "this dataset"}
       </p>
-      <p className="text-[11px] text-ink-muted mt-1">
-        {modeTitle} context is loaded — I only answer using verified analytical evidence.
+      <p className="text-xs text-ink-muted mt-1">
+        {modeTitle} context is active — every answer cites verified column or metric evidence.
       </p>
       {suggestions.length > 0 && (
-        <div className="mt-4 flex flex-wrap gap-2 justify-center">
+        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2 text-left">
           {suggestions.map((s) => (
             <button
               key={s}
               onClick={() => onPick(s)}
-              className="chip hover:text-ink hover:border-brand-muted transition-colors"
+              className="rounded-xl border border-line bg-bg-card px-3 py-2 text-xs text-ink-muted hover:text-ink hover:border-brand-muted/60 hover:bg-bg-hover transition-colors"
             >
               {s}
             </button>
@@ -474,13 +439,10 @@ function EmptyIntro({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Bubbles
-// ---------------------------------------------------------------------------
 function UserBubble({ text }: { text: string }) {
   return (
     <div className="flex justify-end">
-      <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-brand-soft/80 border border-brand-muted/40 px-3.5 py-2 text-sm text-ink whitespace-pre-wrap">
+      <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-brand-soft border border-brand-muted/60 px-3.5 py-2 text-sm text-ink whitespace-pre-wrap">
         {text}
       </div>
     </div>
@@ -503,14 +465,12 @@ function AssistantBubble({
 
   return (
     <div className="flex justify-start">
-      <div className="max-w-[92%] rounded-2xl rounded-bl-sm bg-bg-card border border-line px-3.5 py-2.5 shadow-card">
-        {/* Text */}
+      <div className="max-w-[92%] rounded-2xl rounded-bl-sm bg-bg-card border border-line px-4 py-3 shadow-card">
         <div className="text-sm text-ink whitespace-pre-wrap leading-relaxed">
           {message.text}
         </div>
 
-        {/* Meta row */}
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
           <span
             className={clsx(
               "inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider",
@@ -520,28 +480,26 @@ function AssistantBubble({
             {CLASSIFICATION_LABEL[cls]}
           </span>
           {conf !== "none" && (
-            <span className={clsx("text-[10px] uppercase tracking-wider", CONFIDENCE_COLOR[conf])}>
+            <span className={clsx("text-[10px] uppercase tracking-wider font-mono", CONFIDENCE_COLOR[conf])}>
               Confidence: {conf}
             </span>
           )}
           {hasDetails && (
             <button
               onClick={onToggle}
-              className="ml-auto text-[11px] text-ink-muted hover:text-ink underline underline-offset-2"
+              className="ml-auto text-[11px] text-brand hover:text-brand-strong underline underline-offset-2"
             >
-              {expanded ? "Hide evidence" : "Show evidence"}
+              {expanded ? "Hide evidence" : `Show evidence (${message.evidence.length})`}
             </button>
           )}
         </div>
 
-        {/* Warnings inline (rare) */}
         {message.evidence?.length === 0 && message.classification === "unavailable" && (
           <p className="mt-2 text-[11px] text-ink-faint">
             Nothing more to show — the required data isn't present in your uploaded dataset.
           </p>
         )}
 
-        {/* Evidence + calculations (collapsible) */}
         {expanded && hasDetails && (
           <EvidencePanel
             evidence={message.evidence}
@@ -561,7 +519,7 @@ function EvidencePanel({
   calculations: ChatCalculation[];
 }) {
   return (
-    <div className="mt-3 rounded-lg border border-line bg-bg-soft/60 divide-y divide-line">
+    <div className="mt-3 rounded-xl border border-line bg-bg-soft divide-y divide-line">
       {evidence.length > 0 && (
         <div className="p-3">
           <div className="label mb-2">Evidence</div>
@@ -610,9 +568,6 @@ function EvidencePanel({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Input + typing indicator
-// ---------------------------------------------------------------------------
 function ChatInput({
   value,
   disabled,
@@ -629,7 +584,7 @@ function ChatInput({
   placeholder: string;
 }) {
   return (
-    <div className="border-t border-line bg-bg-card px-3 py-3 flex items-end gap-2">
+    <div className="border-t border-line bg-bg-card px-3.5 py-3 flex items-end gap-2">
       <textarea
         rows={1}
         value={value}
@@ -669,9 +624,6 @@ function TypingIndicator() {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Placeholders
-// ---------------------------------------------------------------------------
 function placeholderFor(mode: string): string {
   switch (mode) {
     case "merger_partnership_analysis":

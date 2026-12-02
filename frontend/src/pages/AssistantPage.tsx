@@ -312,7 +312,7 @@ function EmptyStateChat({
       <div className="brand-mark mb-4">
         <AssistantAvatar />
       </div>
-      <div className="text-lg font-semibold text-ink">
+      <div className="text-lg font-display font-semibold text-ink">
         How can I help analyze your finances?
       </div>
       <p className="mt-1.5 text-sm text-ink-muted max-w-md">
@@ -446,8 +446,8 @@ function AssistantAvatar() {
           y2="32"
           gradientUnits="userSpaceOnUse"
         >
-          <stop offset="0" stopColor="#7aa8ff" />
-          <stop offset="1" stopColor="#a78bfa" />
+          <stop offset="0" stopColor="#2eb88a" />
+          <stop offset="1" stopColor="#2dd4bf" />
         </linearGradient>
       </defs>
       <path

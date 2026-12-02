@@ -23,26 +23,26 @@ const MODE_META: Record<
 > = {
   self: {
     icon: <IconSelf />,
-    gradient: "from-brand/25 via-brand/5 to-transparent",
+    gradient: "from-brand/15 via-brand/5 to-transparent",
     ring: "hover:border-brand-muted",
     accent: "text-brand",
-    highlights: ["Health score", "Ratios & metrics", "Risks & opportunities"],
+    highlights: ["Financial health radar", "Ratios & period trends", "SWOT & strategic insights"],
     cta: "Analyze this company",
   },
   merger: {
     icon: <IconMerger />,
-    gradient: "from-accent/20 via-accent/5 to-transparent",
-    ring: "hover:border-accent/60",
-    accent: "text-accent",
-    highlights: ["Combined scenarios", "Synergies", "Compatibility score"],
+    gradient: "from-info/15 via-info/5 to-transparent",
+    ring: "hover:border-info/60",
+    accent: "text-info",
+    highlights: ["Primary vs secondary vs combined", "Quantified synergies", "Attractiveness & risks"],
     cta: "Model a combination",
   },
   bench: {
     icon: <IconBench />,
-    gradient: "from-info/20 via-info/5 to-transparent",
-    ring: "hover:border-info/60",
-    accent: "text-info",
-    highlights: ["Head-to-head metrics", "Priority gap matrix", "Reach the benchmark"],
+    gradient: "from-good/15 via-good/5 to-transparent",
+    ring: "hover:border-good/60",
+    accent: "text-good",
+    highlights: ["Head-to-head variance", "Priority gap matrix", "Benchmark closing targets"],
     cta: "Benchmark performance",
   },
 };
@@ -97,11 +97,11 @@ export default function AnalysisPickerPage() {
           { label: "Analysis" },
         ]}
         eyebrow="Phase 3 · Financial intelligence"
-        title="Choose your analysis mode"
+        title="Choose your analysis pipeline"
         subtitle={
           dataset
-            ? `Ready to analyze ${dataset.original_filename}. Pick a pipeline — each runs deliberately, no auto-execution.`
-            : "Pick one of three analysis pipelines to run against this dataset."
+            ? `Target dataset: ${dataset.original_filename}. Select a financial reasoning mode — each executes on demand with full provenance.`
+            : "Select one of three analytical pipelines to run against this dataset."
         }
       />
 
@@ -116,14 +116,11 @@ export default function AnalysisPickerPage() {
         </div>
       )}
 
-      {options && <TrustNotes />}
+      {options && <TrustNotes datasetId={datasetId} />}
     </div>
   );
 }
 
-/* -------------------------------------------------------------------------
- * Individual mode card
- * ------------------------------------------------------------------------- */
 function ModeCard({
   option,
   onClick,
@@ -143,12 +140,11 @@ function ModeCard({
     <button
       onClick={onClick}
       className={clsx(
-        "group relative text-left rounded-xl bg-bg-card border border-line shadow-card overflow-hidden transition-all duration-200",
-        "hover:-translate-y-[2px] hover:shadow-elev",
+        "group relative text-left rounded-2xl bg-bg-card border border-line shadow-card overflow-hidden transition-colors duration-150 flex flex-col",
+        "hover:bg-bg-elev",
         meta.ring,
       )}
     >
-      {/* Glow overlay */}
       <div
         className={clsx(
           "absolute inset-0 opacity-70 bg-gradient-to-br pointer-events-none",
@@ -157,35 +153,34 @@ function ModeCard({
         aria-hidden
       />
 
-      <div className="relative p-6">
+      <div className="relative p-6 flex-1 flex flex-col">
         <div className="flex items-center justify-between">
           <div
             className={clsx(
-              "inline-flex h-11 w-11 items-center justify-center rounded-lg bg-bg-hover border border-line",
+              "inline-flex h-11 w-11 items-center justify-center rounded-xl bg-bg-soft border border-line",
               meta.accent,
-              "group-hover:scale-105 transition-transform",
             )}
           >
             {meta.icon}
           </div>
-          <span className="text-[10px] uppercase tracking-[0.14em] text-ink-faint font-mono">
+          <span className="chip font-mono text-[10px]">
             {option.requires.length === 1
               ? "1 dataset"
               : `${option.requires.length} datasets`}
           </span>
         </div>
 
-        <h3 className="mt-5 text-lg font-semibold text-ink text-balance">
+        <h3 className="mt-5 text-lg font-display font-semibold text-ink text-balance">
           {option.title}
         </h3>
-        <p className="mt-2 text-sm text-ink-muted leading-relaxed line-clamp-3">
+        <p className="mt-2 text-sm text-ink-muted leading-relaxed">
           {option.description}
         </p>
 
-        <div className="mt-5 space-y-1.5">
+        <div className="mt-5 space-y-1.5 flex-1">
           {meta.highlights.map((h) => (
             <div key={h} className="flex items-center gap-2 text-xs text-ink-muted">
-              <span className={clsx("inline-block h-1 w-1 rounded-full", "bg-current", meta.accent)} />
+              <span className={clsx("inline-block h-1.5 w-1.5 rounded-full bg-current", meta.accent)} />
               <span>{h}</span>
             </div>
           ))}
@@ -197,7 +192,7 @@ function ModeCard({
           </span>
           <span
             className={clsx(
-              "inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-bg-hover transition-all",
+              "inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-bg-soft transition-transform",
               "group-hover:translate-x-0.5",
               meta.accent,
             )}
@@ -210,54 +205,49 @@ function ModeCard({
   );
 }
 
-/* -------------------------------------------------------------------------
- * Trust / disclosure footer
- * ------------------------------------------------------------------------- */
-function TrustNotes() {
+function TrustNotes({ datasetId }: { datasetId: string }) {
   const items = [
     {
       title: "Provenance-first",
-      body: "Every metric is labeled REPORTED, CALCULATED, ESTIMATED or SCENARIO so you always know what came from data.",
+      body: "Every metric is labeled REPORTED, CALCULATED, ESTIMATED or SCENARIO so you always trace what came from raw data.",
     },
     {
-      title: "Hypothetical, not forecast",
-      body: "Merger and benchmark figures are analytical scenarios — never predictions of future performance.",
+      title: "Hypothetical scenarios",
+      body: "Merger and benchmark outputs represent structured analytical comparisons — never fabricated projections.",
     },
     {
-      title: "No assumption of intent",
-      body: "Benchmarking flags gaps and suggests investigation — it never claims to know a competitor's strategy.",
+      title: "Actionable gap targets",
+      body: "Benchmarking ranks gaps by priority and surfaces near-term and benchmark targets for investigation.",
     },
   ];
 
   return (
     <Card
-      eyebrow="How analysis works"
-      title="What you can rely on"
-      subtitle="Guardrails baked into every pipeline."
+      eyebrow="Methodology"
+      title="Analytical guardrails"
+      subtitle="Standards enforced across all three pipelines."
+      bodyClassName="p-0"
     >
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line">
         {items.map((it) => (
-          <div key={it.title} className="rounded-lg border border-line bg-bg-soft/50 p-4">
-            <div className="text-sm font-medium text-ink">{it.title}</div>
+          <div key={it.title} className="p-5">
+            <div className="text-sm font-display font-semibold text-ink">{it.title}</div>
             <p className="mt-1.5 text-xs text-ink-muted leading-relaxed">{it.body}</p>
           </div>
         ))}
       </div>
-      <div className="mt-4 flex items-center justify-end">
+      <div className="px-5 py-3 border-t border-line bg-bg-soft/50 flex items-center justify-end">
         <Link
-          to={`/datasets/${window.location.pathname.split("/")[2] ?? ""}`}
-          className="text-xs text-ink-muted hover:text-ink"
+          to={`/datasets/${datasetId}`}
+          className="text-xs text-ink-muted hover:text-ink transition-colors"
         >
-          ← Back to dataset
+          ← Back to dataset dashboard
         </Link>
       </div>
     </Card>
   );
 }
 
-/* -------------------------------------------------------------------------
- * Icons
- * ------------------------------------------------------------------------- */
 function IconSelf() {
   return (
     <svg viewBox="0 0 24 24" fill="none" className="h-6 w-6">

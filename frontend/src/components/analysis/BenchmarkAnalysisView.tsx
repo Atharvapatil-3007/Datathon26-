@@ -1,7 +1,30 @@
+import { useMemo, useState } from "react";
 import clsx from "clsx";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  ReferenceLine,
+  ResponsiveContainer,
+  Scatter,
+  ScatterChart,
+  Tooltip,
+  XAxis,
+  YAxis,
+  ZAxis,
+} from "recharts";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { PriorityBadge } from "@/components/ui/StatusBadges";
+import {
+  AXIS_TICK,
+  AXIS_TICK_TEXT,
+  CHART_COLORS,
+  RECHARTS_TOOLTIP,
+} from "@/components/charts/chartTheme";
+import { fmtCompactCurrency } from "@/lib/format";
 import {
   formatMetricValue,
   ConfidenceFooter,
@@ -29,6 +52,64 @@ export function BenchmarkAnalysisView({
   const behindCount = result.comparisons.filter((c) => c.status === "behind").length;
   const levelCount = result.comparisons.filter((c) => c.status === "level").length;
 
+  const [gapFilter, setGapFilter] = useState<"all" | "behind">("all");
+  const [compareScale, setCompareScale] = useState<"currency" | "percent">("currency");
+
+  const gapChartData = useMemo(
+    () =>
+      result.comparisons
+        .filter((r) => {
+          if (r.percentage_gap === null || r.percentage_gap === undefined || !Number.isFinite(r.percentage_gap)) {
+            return false;
+          }
+          if (gapFilter === "behind" && r.status !== "behind") return false;
+          return true;
+        })
+        .slice(0, 12)
+        .map((r) => ({
+          metric: r.display_name,
+          gap: Number((r.percentage_gap as number).toFixed(2)),
+          status: r.status,
+        })),
+    [result.comparisons, gapFilter],
+  );
+
+  const currencyCompareData = useMemo(
+    () =>
+      result.comparisons
+        .filter((r) => r.unit === "currency" && (r.primary_value !== null || r.secondary_value !== null))
+        .slice(0, 6)
+        .map((r) => ({
+          metric: r.display_name,
+          primary: r.primary_value ?? null,
+          competitor: r.secondary_value ?? null,
+          market: r.market_value ?? null,
+        })),
+    [result.comparisons],
+  );
+
+  const percentCompareData = useMemo(
+    () =>
+      result.comparisons
+        .filter((r) => r.unit === "percent" && (r.primary_value !== null || r.secondary_value !== null))
+        .slice(0, 6)
+        .map((r) => ({
+          metric: r.display_name,
+          primary: r.primary_value ?? null,
+          competitor: r.secondary_value ?? null,
+          market: r.market_value ?? null,
+        })),
+    [result.comparisons],
+  );
+
+  const activeScale =
+    compareScale === "percent" && percentCompareData.length > 0
+      ? "percent"
+      : currencyCompareData.length > 0
+        ? "currency"
+        : "percent";
+  const rightChartData = activeScale === "currency" ? currencyCompareData : percentCompareData;
+
   return (
     <div className="space-y-6">
       <Card
@@ -41,11 +122,10 @@ export function BenchmarkAnalysisView({
         }
       >
         <p className="text-sm text-ink-muted leading-relaxed text-pretty">
-          {result.summary_text}
+          {result.summary_text || "Summary unavailable."}
         </p>
       </Card>
 
-      {/* Head-to-head hero */}
       <BenchmarkHero
         primaryName={primaryName}
         competitorName={competitorName}
@@ -54,6 +134,167 @@ export function BenchmarkAnalysisView({
         behind={behindCount}
         level={levelCount}
       />
+
+      {(gapChartData.length > 0 || rightChartData.length > 0) && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <Card
+            eyebrow="Relative variance"
+            title="Percentage gap vs benchmark"
+            subtitle="Positive values indicate outperformance; negative values indicate trailing gaps."
+            className={rightChartData.length > 0 ? "lg:col-span-6" : "lg:col-span-12"}
+            action={
+              <div className="inline-flex rounded-md border border-line bg-bg-soft divide-x divide-line text-xs">
+                <button
+                  type="button"
+                  onClick={() => setGapFilter("all")}
+                  className={clsx(
+                    "px-2.5 py-1 transition-colors",
+                    gapFilter === "all" ? "bg-bg-elev text-ink font-medium" : "text-ink-muted hover:text-ink",
+                  )}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGapFilter("behind")}
+                  className={clsx(
+                    "px-2.5 py-1 transition-colors",
+                    gapFilter === "behind" ? "bg-bg-elev text-ink font-medium" : "text-ink-muted hover:text-ink",
+                  )}
+                >
+                  Trailing ({behindCount})
+                </button>
+              </div>
+            }
+          >
+            {gapChartData.length === 0 ? (
+              <p className="text-sm text-ink-muted py-8 text-center">
+                No trailing percentage gaps in this filter.
+              </p>
+            ) : (
+              <div className="h-72">
+                <ResponsiveContainer>
+                  <BarChart data={gapChartData} layout="vertical" margin={{ top: 4, right: 20, left: 10, bottom: 4 }}>
+                    <CartesianGrid stroke={CHART_COLORS.grid} strokeDasharray="2 4" horizontal={false} />
+                    <XAxis
+                      type="number"
+                      unit="%"
+                      tick={AXIS_TICK}
+                      stroke={CHART_COLORS.axis}
+                    />
+                    <YAxis
+                      type="category"
+                      dataKey="metric"
+                      width={135}
+                      tick={AXIS_TICK_TEXT}
+                      stroke={CHART_COLORS.axis}
+                    />
+                    <ReferenceLine x={0} stroke={CHART_COLORS.axis} />
+                    <Tooltip
+                      {...RECHARTS_TOOLTIP}
+                      formatter={(val: unknown) => [
+                        typeof val === "number"
+                          ? `${val >= 0 ? "+" : ""}${val.toFixed(2)}%`
+                          : "Data unavailable",
+                        "Gap",
+                      ]}
+                    />
+                    <Bar dataKey="gap" radius={[3, 3, 3, 3]} maxBarSize={20} isAnimationActive={false}>
+                      {gapChartData.map((row) => (
+                        <Cell
+                          key={row.metric}
+                          fill={
+                            row.status === "ahead"
+                              ? CHART_COLORS.good
+                              : row.status === "behind"
+                                ? CHART_COLORS.bad
+                                : CHART_COLORS.brand
+                          }
+                        />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </Card>
+
+          {rightChartData.length > 0 && (
+            <Card
+              eyebrow={activeScale === "currency" ? "Scale comparison" : "Efficiency comparison"}
+              title="Competitor & market comparison"
+              subtitle="Direct peer comparison across your company, competitor and optional market baseline."
+              className="lg:col-span-6"
+              action={
+                currencyCompareData.length > 0 &&
+                percentCompareData.length > 0 && (
+                  <div className="inline-flex rounded-md border border-line bg-bg-soft divide-x divide-line text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setCompareScale("currency")}
+                      className={clsx(
+                        "px-2.5 py-1 transition-colors",
+                        activeScale === "currency" ? "bg-bg-elev text-ink font-medium" : "text-ink-muted hover:text-ink",
+                      )}
+                    >
+                      Scale ($)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCompareScale("percent")}
+                      className={clsx(
+                        "px-2.5 py-1 transition-colors",
+                        activeScale === "percent" ? "bg-bg-elev text-ink font-medium" : "text-ink-muted hover:text-ink",
+                      )}
+                    >
+                      Rates (%)
+                    </button>
+                  </div>
+                )
+              }
+            >
+              <div className="h-72">
+                <ResponsiveContainer>
+                  <BarChart data={rightChartData} margin={{ top: 8, right: 12, left: 4, bottom: 4 }}>
+                    <CartesianGrid stroke={CHART_COLORS.grid} strokeDasharray="2 4" vertical={false} />
+                    <XAxis
+                      dataKey="metric"
+                      tick={AXIS_TICK_TEXT}
+                      stroke={CHART_COLORS.axis}
+                    />
+                    <YAxis
+                      tick={AXIS_TICK}
+                      stroke={CHART_COLORS.axis}
+                      tickFormatter={(v) =>
+                        activeScale === "currency" ? fmtCompactCurrency(v) : `${v}%`
+                      }
+                      width={52}
+                    />
+                    <ReferenceLine y={0} stroke={CHART_COLORS.axis} />
+                    <Tooltip
+                      {...RECHARTS_TOOLTIP}
+                      formatter={(val: unknown, name: string) => [
+                        typeof val === "number"
+                          ? activeScale === "currency"
+                            ? fmtCompactCurrency(val)
+                            : `${val.toFixed(2)}%`
+                          : "Data unavailable",
+                        name,
+                      ]}
+                    />
+                    <Legend wrapperStyle={{ fontSize: 11, color: CHART_COLORS.tick }} />
+                    <Bar dataKey="primary" name={primaryName} fill={CHART_COLORS.brand} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                    <Bar dataKey="competitor" name={competitorName} fill={CHART_COLORS.slate} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                    {marketName && (
+                      <Bar dataKey="market" name={marketName} fill={CHART_COLORS.info} radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                    )}
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
 
       <ComparisonTable
         rows={result.comparisons}
@@ -89,9 +330,6 @@ export function BenchmarkAnalysisView({
   );
 }
 
-/* -------------------------------------------------------------------------
- * Benchmark hero — You vs Competitor vs Market
- * ------------------------------------------------------------------------- */
 function BenchmarkHero({
   primaryName,
   competitorName,
@@ -107,39 +345,56 @@ function BenchmarkHero({
   behind: number;
   level: number;
 }) {
+  const total = ahead + behind + level;
+  const aheadPct = total > 0 ? (ahead / total) * 100 : 0;
+  const levelPct = total > 0 ? (level / total) * 100 : 0;
+  const behindPct = total > 0 ? (behind / total) * 100 : 0;
+
   return (
-    <Card raised className="hero-bg" bodyClassName="p-0">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-px bg-line/60 rounded-xl overflow-hidden">
+    <div className="panel-strip overflow-hidden">
+      <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line">
         <HeroTile tone="brand" label="Your company" name={primaryName} />
-        <HeroTile tone="accent" label="Competitor" name={competitorName} />
+        <HeroTile tone="info" label="Competitor" name={competitorName} />
         {marketName ? (
-          <HeroTile tone="info" label="Market benchmark" name={marketName} />
+          <HeroTile tone="slate" label="Market benchmark" name={marketName} />
         ) : (
-          <div className="bg-bg-card px-4 py-4 flex flex-col justify-center">
-            <div className="label">Market benchmark</div>
-            <div className="mt-1 text-sm text-ink-faint">Not provided</div>
+          <div className="px-5 py-4 flex flex-col justify-center">
+            <div className="text-xs font-medium text-ink-faint">Market benchmark</div>
+            <div className="mt-1 text-sm text-ink-muted">Not provided</div>
             <div className="text-[11px] text-ink-faint mt-1">
-              Optional. Adds a third reference line to every metric.
+              Optional third baseline for industry context.
             </div>
           </div>
         )}
       </div>
-      <div className="px-5 py-4 border-t border-line bg-bg-soft/40 flex flex-wrap items-center gap-2 text-xs">
-        <span className="text-ink-muted mr-1">Head-to-head score:</span>
-        <span className="chip text-good">
-          <span className="inline-block h-1.5 w-1.5 rounded-full bg-good" />
-          {ahead} ahead
-        </span>
-        <span className="chip text-ink-muted">
-          <span className="inline-block h-1.5 w-1.5 rounded-full bg-ink-muted" />
-          {level} at parity
-        </span>
-        <span className="chip text-bad">
-          <span className="inline-block h-1.5 w-1.5 rounded-full bg-bad" />
-          {behind} behind
-        </span>
+
+      <div className="px-5 py-3.5 border-t border-line bg-bg-soft/60 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-ink-muted font-medium">Head-to-head scorecard</span>
+          <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
+            <span className="chip text-good border-good/30 bg-good-soft/60">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-good" />
+              {ahead} ahead
+            </span>
+            <span className="chip text-ink-muted">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-ink-muted" />
+              {level} at parity
+            </span>
+            <span className="chip text-bad border-bad/30 bg-bad-soft/60">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-bad" />
+              {behind} behind
+            </span>
+          </div>
+        </div>
+        {total > 0 && (
+          <div className="h-1.5 w-full rounded-full bg-bg-hover overflow-hidden flex">
+            <div className="bg-good h-full" style={{ width: `${aheadPct}%` }} />
+            <div className="bg-ink-muted/60 h-full" style={{ width: `${levelPct}%` }} />
+            <div className="bg-bad h-full" style={{ width: `${behindPct}%` }} />
+          </div>
+        )}
       </div>
-    </Card>
+    </div>
   );
 }
 
@@ -148,29 +403,26 @@ function HeroTile({
   label,
   name,
 }: {
-  tone: "brand" | "accent" | "info";
+  tone: "brand" | "info" | "slate";
   label: string;
   name: string;
 }) {
-  const styles =
+  const accent =
     tone === "brand"
-      ? "text-brand"
-      : tone === "accent"
-        ? "text-accent"
-        : "text-info";
+      ? "border-t-2 border-t-brand"
+      : tone === "info"
+        ? "border-t-2 border-t-info"
+        : "border-t-2 border-t-slate-500";
   return (
-    <div className="bg-bg-card px-4 py-4 flex flex-col justify-center">
-      <div className="label">{label}</div>
-      <div className={clsx("mt-1 text-lg font-semibold truncate", styles)}>
+    <div className={clsx("px-5 py-4 flex flex-col justify-center", accent)}>
+      <div className="text-xs font-medium text-ink-faint">{label}</div>
+      <div className="mt-1 text-base font-display font-semibold text-ink truncate" title={name}>
         {name}
       </div>
     </div>
   );
 }
 
-/* -------------------------------------------------------------------------
- * Comparison table
- * ------------------------------------------------------------------------- */
 function ComparisonTable({
   rows,
   primaryLabel,
@@ -186,7 +438,7 @@ function ComparisonTable({
     return (
       <Card eyebrow="Comparison" title="Head-to-head comparison">
         <p className="text-sm text-ink-muted">
-          No comparable metrics were found across the two datasets.
+          Data unavailable — no comparable metrics were found across the datasets.
         </p>
       </Card>
     );
@@ -194,48 +446,57 @@ function ComparisonTable({
 
   return (
     <Card
-      eyebrow="Comparison"
-      title="Head-to-head comparison"
-      subtitle="Direction-aware — 'ahead' or 'behind' is metric-specific."
+      eyebrow="Comparison matrix"
+      title="Head-to-head metric table"
+      subtitle="Direction-aware — 'ahead' or 'behind' reflects whether higher or lower is favorable."
       bodyClassName="p-0"
     >
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-bg-soft/70 border-b border-line">
-            <tr className="text-left text-[11px] uppercase tracking-[0.08em] text-ink-faint">
-              <th className="px-4 py-2.5 font-medium">Metric</th>
-              <th className="px-4 py-2.5 font-medium text-right">{primaryLabel}</th>
-              <th className="px-4 py-2.5 font-medium text-right">{secondaryLabel}</th>
+            <tr className="text-left text-[11px] font-medium text-ink-faint">
+              <th className="px-5 py-2.5 font-medium">Metric</th>
+              <th className="px-5 py-2.5 font-medium text-right">{primaryLabel}</th>
+              <th className="px-5 py-2.5 font-medium text-right">{secondaryLabel}</th>
               {marketLabel && (
-                <th className="px-4 py-2.5 font-medium text-right">{marketLabel}</th>
+                <th className="px-5 py-2.5 font-medium text-right">{marketLabel}</th>
               )}
-              <th className="px-4 py-2.5 font-medium text-right">Gap</th>
-              <th className="px-4 py-2.5 font-medium">Status</th>
+              <th className="px-5 py-2.5 font-medium text-right">Gap</th>
+              <th className="px-5 py-2.5 font-medium">Status</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
             {rows.map((r) => (
-              <tr key={r.metric_id}>
-                <td className="px-4 py-2.5 text-ink font-medium">
+              <tr key={r.metric_id} className="hover:bg-bg-soft/50 transition-colors">
+                <td className="px-5 py-2.5 text-ink font-medium">
                   {r.display_name}
                 </td>
-                <td className="px-4 py-2.5 num text-ink-muted">
+                <td className="px-5 py-2.5 num text-ink font-semibold">
                   {formatMetricValue(r.primary_value, r.unit)}
                 </td>
-                <td className="px-4 py-2.5 num text-ink-muted">
+                <td className="px-5 py-2.5 num text-ink-muted">
                   {formatMetricValue(r.secondary_value, r.unit)}
                 </td>
                 {marketLabel && (
-                  <td className="px-4 py-2.5 num text-ink-faint">
+                  <td className="px-5 py-2.5 num text-ink-faint">
                     {formatMetricValue(r.market_value, r.unit)}
                   </td>
                 )}
-                <td className="px-4 py-2.5 num text-ink-muted">
+                <td
+                  className={clsx(
+                    "px-5 py-2.5 num font-semibold",
+                    r.status === "ahead"
+                      ? "text-good"
+                      : r.status === "behind"
+                        ? "text-bad"
+                        : "text-ink-muted",
+                  )}
+                >
                   {r.percentage_gap === null
                     ? "—"
                     : `${r.percentage_gap >= 0 ? "+" : ""}${r.percentage_gap.toFixed(2)}%`}
                 </td>
-                <td className="px-4 py-2.5">
+                <td className="px-5 py-2.5">
                   <StatusPill status={r.status} />
                 </td>
               </tr>
@@ -250,9 +511,9 @@ function ComparisonTable({
 function StatusPill({ status }: { status: ComparisonRow["status"] }) {
   const cls =
     status === "ahead"
-      ? "text-good border-good/40 bg-good/10"
+      ? "text-good border-good/40 bg-good-soft"
       : status === "behind"
-        ? "text-bad border-bad/40 bg-bad/10"
+        ? "text-bad border-bad/40 bg-bad-soft"
         : status === "level"
           ? "text-ink-muted border-line bg-bg-hover"
           : "text-ink-faint border-line bg-bg-hover";
@@ -276,16 +537,19 @@ function StatusPill({ status }: { status: ComparisonRow["status"] }) {
   );
 }
 
-/* -------------------------------------------------------------------------
- * Priority Gap Matrix — 2×2 quadrant + list
- * ------------------------------------------------------------------------- */
 function PriorityMatrix({ gaps }: { gaps: GapItem[] }) {
-  const behind = gaps.filter(
-    (g) => g.percentage_gap !== null && g.priority !== "low",
-  );
-  const maxGap = behind.reduce(
-    (m, g) => Math.max(m, Math.abs(g.percentage_gap ?? 0)),
-    0,
+  const scatterPoints = useMemo(
+    () =>
+      gaps
+        .filter((g) => g.percentage_gap !== null && Number.isFinite(g.percentage_gap))
+        .map((g) => ({
+          metric: g.display_name,
+          absGap: Number(Math.abs(g.percentage_gap as number).toFixed(2)),
+          signedGap: Number((g.percentage_gap as number).toFixed(2)),
+          impactScore: g.priority === "high" ? 3 : g.priority === "medium" ? 2 : 1,
+          priority: g.priority,
+        })),
+    [gaps],
   );
 
   if (gaps.length === 0) {
@@ -302,20 +566,99 @@ function PriorityMatrix({ gaps }: { gaps: GapItem[] }) {
     );
   }
 
+  const midGap =
+    scatterPoints.length > 0
+      ? scatterPoints.reduce((acc, p) => Math.max(acc, p.absGap), 0) / 2
+      : 10;
+
   return (
     <Card
       eyebrow="Where to focus"
       title="Priority gap matrix"
-      subtitle="High-impact metrics with large gaps deserve immediate attention. The quadrant clusters gaps by importance and distance from benchmark."
+      subtitle="Scatter of absolute benchmark deficit versus priority tier — top-right flags urgent action."
+      bodyClassName="p-0"
     >
-      <div className="grid grid-cols-1 lg:grid-cols-[2fr_3fr] gap-6">
-        {/* 2×2 quadrant visualization */}
-        <div>
-          <QuadrantChart gaps={gaps} maxGap={maxGap} />
+      <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-line">
+        <div className="lg:col-span-6 p-5">
+          <div className="mb-2 flex items-center justify-between text-xs">
+            <span className="font-medium text-ink-muted">Priority × absolute gap %</span>
+            <div className="flex items-center gap-3 text-[11px] text-ink-faint">
+              <span className="inline-flex items-center gap-1">
+                <span className="inline-block h-2 w-2 rounded-full bg-bad" /> High
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="inline-block h-2 w-2 rounded-full bg-warn" /> Med
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="inline-block h-2 w-2 rounded-full bg-info" /> Low
+              </span>
+            </div>
+          </div>
+
+          {scatterPoints.length > 0 ? (
+            <div className="h-64">
+              <ResponsiveContainer>
+                <ScatterChart margin={{ top: 12, right: 18, left: 4, bottom: 8 }}>
+                  <CartesianGrid stroke={CHART_COLORS.grid} strokeDasharray="3 3" />
+                  <XAxis
+                    type="number"
+                    dataKey="absGap"
+                    name="Gap"
+                    unit="%"
+                    tick={AXIS_TICK}
+                    stroke={CHART_COLORS.axis}
+                  />
+                  <YAxis
+                    type="number"
+                    dataKey="impactScore"
+                    name="Priority"
+                    domain={[0.5, 3.5]}
+                    ticks={[1, 2, 3]}
+                    tickFormatter={(v) => (v === 3 ? "High" : v === 2 ? "Med" : v === 1 ? "Low" : "")}
+                    tick={AXIS_TICK_TEXT}
+                    stroke={CHART_COLORS.axis}
+                    width={46}
+                  />
+                  <ZAxis range={[70, 120]} />
+                  <ReferenceLine x={midGap} stroke={CHART_COLORS.axis} strokeDasharray="3 3" />
+                  <ReferenceLine y={2} stroke={CHART_COLORS.axis} strokeDasharray="3 3" />
+                  <Tooltip
+                    {...RECHARTS_TOOLTIP}
+                    cursor={{ strokeDasharray: "3 3", stroke: CHART_COLORS.brand }}
+                    formatter={(_val: unknown, _name: string, item: any) => {
+                      const p = item?.payload;
+                      if (!p) return ["—", ""];
+                      return [
+                        `${p.signedGap.toFixed(1)}% (${p.priority} priority)`,
+                        p.metric,
+                      ];
+                    }}
+                  />
+                  <Scatter name="Benchmark gaps" data={scatterPoints}>
+                    {scatterPoints.map((pt) => (
+                      <Cell
+                        key={pt.metric}
+                        fill={
+                          pt.priority === "high"
+                            ? CHART_COLORS.bad
+                            : pt.priority === "medium"
+                              ? CHART_COLORS.warn
+                              : CHART_COLORS.info
+                        }
+                      />
+                    ))}
+                  </Scatter>
+                </ScatterChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <div className="h-64 flex items-center justify-center text-xs text-ink-faint">
+              Percentage gaps unavailable for scatter plot.
+            </div>
+          )}
         </div>
 
-        {/* Categorized bucket list */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-line">
           <PriorityBucket
             title="High priority"
             tone="bad"
@@ -337,165 +680,6 @@ function PriorityMatrix({ gaps }: { gaps: GapItem[] }) {
   );
 }
 
-function QuadrantChart({ gaps, maxGap }: { gaps: GapItem[]; maxGap: number }) {
-  const size = 320;
-  const pad = 24;
-  const inner = size - pad * 2;
-  const range = Math.max(maxGap, 1);
-
-  const priorityToY = (p: GapItem["priority"]) =>
-    p === "high" ? 0.85 : p === "medium" ? 0.5 : 0.2;
-
-  return (
-    <div className="relative rounded-xl border border-line bg-bg-soft/40 p-4">
-      <div className="mb-2 flex items-center justify-between">
-        <div>
-          <div className="text-sm font-semibold text-ink">Impact × Gap</div>
-          <div className="text-[11px] text-ink-faint">
-            Each dot is a metric. Top-right = act now.
-          </div>
-        </div>
-        <div className="flex items-center gap-2 text-[10px] text-ink-faint">
-          <span className="inline-flex items-center gap-1">
-            <span className="inline-block h-2 w-2 rounded-full bg-bad" /> High
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="inline-block h-2 w-2 rounded-full bg-warn" /> Medium
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="inline-block h-2 w-2 rounded-full bg-info" /> Low
-          </span>
-        </div>
-      </div>
-
-      <svg
-        viewBox={`0 0 ${size} ${size}`}
-        className="w-full h-auto max-w-[420px] mx-auto block"
-        role="img"
-        aria-label="Priority gap matrix"
-      >
-        {/* Quadrant backdrop */}
-        <rect
-          x={pad}
-          y={pad}
-          width={inner}
-          height={inner}
-          fill="url(#quadGrad)"
-          rx="8"
-        />
-        <defs>
-          <linearGradient id="quadGrad" x1="0" y1="1" x2="1" y2="0">
-            <stop offset="0" stopColor="#0d1425" />
-            <stop offset="1" stopColor="#182541" />
-          </linearGradient>
-        </defs>
-
-        {/* Grid */}
-        <line
-          x1={pad}
-          x2={size - pad}
-          y1={pad + inner / 2}
-          y2={pad + inner / 2}
-          stroke="#1e2a4a"
-          strokeDasharray="3 3"
-        />
-        <line
-          x1={pad + inner / 2}
-          x2={pad + inner / 2}
-          y1={pad}
-          y2={size - pad}
-          stroke="#1e2a4a"
-          strokeDasharray="3 3"
-        />
-
-        {/* Axis labels */}
-        <text x={pad} y={pad - 6} fill="#94a3c4" fontSize="10">
-          HIGH IMPACT
-        </text>
-        <text
-          x={size - pad}
-          y={size - 4}
-          fill="#94a3c4"
-          fontSize="10"
-          textAnchor="end"
-        >
-          GAP →
-        </text>
-
-        {/* Quadrant labels */}
-        <text
-          x={pad + 8}
-          y={pad + 18}
-          fill="#5c6885"
-          fontSize="10"
-          fontWeight="600"
-        >
-          MAINTAIN
-        </text>
-        <text
-          x={size - pad - 8}
-          y={pad + 18}
-          fill="#f87171"
-          fontSize="10"
-          fontWeight="600"
-          textAnchor="end"
-        >
-          IMMEDIATE
-        </text>
-        <text
-          x={pad + 8}
-          y={size - pad - 8}
-          fill="#5c6885"
-          fontSize="10"
-          fontWeight="600"
-        >
-          MONITOR
-        </text>
-        <text
-          x={size - pad - 8}
-          y={size - pad - 8}
-          fill="#facc15"
-          fontSize="10"
-          fontWeight="600"
-          textAnchor="end"
-        >
-          SECONDARY
-        </text>
-
-        {/* Data points */}
-        {gaps.map((g) => {
-          if (g.percentage_gap === null) return null;
-          const relGap = Math.abs(g.percentage_gap) / range;
-          const cx = pad + Math.min(1, relGap) * inner;
-          const cy = pad + (1 - priorityToY(g.priority)) * inner;
-          const fill =
-            g.priority === "high"
-              ? "#f87171"
-              : g.priority === "medium"
-                ? "#facc15"
-                : "#38bdf8";
-          return (
-            <g key={g.metric_id}>
-              <circle
-                cx={cx}
-                cy={cy}
-                r={6}
-                fill={fill}
-                fillOpacity="0.85"
-                stroke="#0d1425"
-                strokeWidth="1.5"
-              />
-              <title>
-                {g.display_name}: {g.percentage_gap.toFixed(1)}% gap · {g.priority} priority
-              </title>
-            </g>
-          );
-        })}
-      </svg>
-    </div>
-  );
-}
-
 function PriorityBucket({
   title,
   tone,
@@ -505,38 +689,33 @@ function PriorityBucket({
   tone: "bad" | "warn" | "info";
   items: GapItem[];
 }) {
-  const toneCls =
+  const topBorder =
     tone === "bad"
-      ? "border-bad/40 bg-bad/5"
+      ? "border-t-2 border-t-bad"
       : tone === "warn"
-        ? "border-warn/40 bg-warn/5"
-        : "border-info/30 bg-info/5";
+        ? "border-t-2 border-t-warn"
+        : "border-t-2 border-t-info";
   const textCls =
     tone === "bad" ? "text-bad" : tone === "warn" ? "text-warn" : "text-info";
   return (
-    <div className={clsx("rounded-xl border p-3", toneCls)}>
-      <div className="flex items-center justify-between mb-2">
-        <span
-          className={clsx(
-            "text-[11px] uppercase tracking-[0.14em] font-semibold",
-            textCls,
-          )}
-        >
+    <div className={clsx("p-4", topBorder)}>
+      <div className="flex items-center justify-between mb-3">
+        <span className={clsx("text-xs font-display font-semibold", textCls)}>
           {title}
         </span>
-        <span className="text-xs text-ink-faint">{items.length}</span>
+        <span className="font-mono text-xs text-ink-faint tabular-nums">{items.length}</span>
       </div>
       {items.length === 0 ? (
         <p className="text-xs text-ink-faint">—</p>
       ) : (
-        <ul className="space-y-1.5">
+        <ul className="space-y-2">
           {items.map((g) => (
             <li
               key={g.metric_id}
-              className="text-sm text-ink flex items-center justify-between gap-2"
+              className="text-xs text-ink flex items-center justify-between gap-2"
             >
-              <span className="truncate">{g.display_name}</span>
-              <span className="font-mono tabular-nums text-[11px] text-ink-muted">
+              <span className="truncate font-medium">{g.display_name}</span>
+              <span className="font-mono tabular-nums text-[11px] text-ink-muted shrink-0">
                 {g.percentage_gap !== null
                   ? `${g.percentage_gap.toFixed(1)}%`
                   : "—"}
@@ -549,16 +728,13 @@ function PriorityBucket({
   );
 }
 
-/* -------------------------------------------------------------------------
- * Reach the benchmark
- * ------------------------------------------------------------------------- */
 function ReachTheBenchmark({ gaps }: { gaps: GapItem[] }) {
   if (gaps.length === 0) return null;
   return (
     <Card
-      eyebrow="Action plan"
-      title="How do we close the gap?"
-      subtitle="Near-term and long-term targets for the highest-priority metrics."
+      eyebrow="Improvement priorities"
+      title="How to close the gap"
+      subtitle="Near-term milestones and long-term benchmark targets for highest-priority metrics."
     >
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {gaps.map((g) => (
@@ -570,11 +746,21 @@ function ReachTheBenchmark({ gaps }: { gaps: GapItem[] }) {
 }
 
 function GapCard({ gap }: { gap: GapItem }) {
+  const hasTrack =
+    gap.current_value !== null &&
+    gap.long_term_target !== null &&
+    gap.long_term_target !== 0;
+  const attainment = hasTrack
+    ? gap.direction === "lower_better" && gap.current_value! > 0
+      ? Math.min(100, Math.max(0, (gap.long_term_target! / gap.current_value!) * 100))
+      : Math.min(100, Math.max(0, (gap.current_value! / gap.long_term_target!) * 100))
+    : null;
+
   return (
-    <div className="rounded-xl border border-line bg-bg-soft/40 p-4">
+    <div className="rounded-lg border border-line bg-bg-soft/50 p-4">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <div className="text-sm font-medium text-ink">{gap.display_name}</div>
+          <div className="text-sm font-display font-semibold text-ink">{gap.display_name}</div>
           <div className="text-[11px] text-ink-faint">
             {gap.direction === "higher_better"
               ? "Higher is better"
@@ -586,7 +772,22 @@ function GapCard({ gap }: { gap: GapItem }) {
         <PriorityBadge value={gap.priority} />
       </div>
 
-      <div className="mt-4 space-y-2 text-sm">
+      {attainment !== null && (
+        <div className="mt-3">
+          <div className="flex items-center justify-between text-[11px] font-mono text-ink-faint mb-1">
+            <span>Attainment toward benchmark</span>
+            <span className="text-ink tabular-nums">{attainment.toFixed(0)}%</span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-bg-hover overflow-hidden">
+            <div
+              className="h-full rounded-full bg-brand"
+              style={{ width: `${attainment}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      <div className="mt-3 space-y-1.5 text-sm">
         <StepRow label="Current" value={gap.current_value} unit={gap.unit} tone="bad" />
         <StepRow
           label="Near-term target"
@@ -603,7 +804,7 @@ function GapCard({ gap }: { gap: GapItem }) {
       </div>
 
       {gap.required_improvement && (
-        <div className="mt-3 rounded-md border border-line bg-bg-soft/60 px-3 py-2 text-xs text-ink-muted">
+        <div className="mt-3 rounded-md border border-line bg-bg-card px-3 py-2 text-xs text-ink-muted">
           <span className="text-brand font-medium">Required:</span>{" "}
           {gap.required_improvement}
         </div>
@@ -629,16 +830,15 @@ function StepRow({
     tone === "bad" ? "bg-bad" : tone === "warn" ? "bg-warn" : "bg-good";
   return (
     <div className="flex items-center justify-between">
-      <span className="flex items-center gap-2 text-ink-muted">
-        <span className={clsx("inline-block h-2 w-2 rounded-full", dotCls)} />
+      <span className="flex items-center gap-2 text-xs text-ink-muted">
+        <span className={clsx("inline-block h-1.5 w-1.5 rounded-full", dotCls)} />
         {label}
       </span>
-      <span className={clsx("font-mono tabular-nums font-medium", toneCls)}>
+      <span className={clsx("font-mono text-xs tabular-nums font-medium", toneCls)}>
         {formatMetricValue(value, unit)}
       </span>
     </div>
   );
 }
 
-/* Kept exported for any downstream consumer of this module. */
 export type { GapItem };

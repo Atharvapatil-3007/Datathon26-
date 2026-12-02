@@ -14,8 +14,7 @@ interface KindStyle {
   icon: string;
   label: string;
   accent: string;
-  ring: string;
-  bg: string;
+  stripe: string;
 }
 
 const KIND: Record<InsightKind, KindStyle> = {
@@ -23,51 +22,40 @@ const KIND: Record<InsightKind, KindStyle> = {
     icon: "◆",
     label: "Observation",
     accent: "text-ink-muted",
-    ring: "border-line",
-    bg: "bg-bg-soft/50",
+    stripe: "border-l-line-strong",
   },
   analysis: {
     icon: "◈",
     label: "Analysis",
-    accent: "text-brand",
-    ring: "border-brand-muted/40",
-    bg: "bg-brand-soft/25",
+    accent: "text-info",
+    stripe: "border-l-info",
   },
   recommendation: {
     icon: "→",
     label: "Recommendation",
-    accent: "text-good",
-    ring: "border-good/30",
-    bg: "bg-good/5",
+    accent: "text-brand",
+    stripe: "border-l-brand",
   },
   risk: {
     icon: "⚠",
     label: "Risk",
     accent: "text-bad",
-    ring: "border-bad/30",
-    bg: "bg-bad/5",
+    stripe: "border-l-bad",
   },
   opportunity: {
     icon: "↑",
     label: "Opportunity",
     accent: "text-good",
-    ring: "border-good/30",
-    bg: "bg-good/5",
+    stripe: "border-l-good",
   },
   warning: {
     icon: "⚠",
     label: "Warning",
     accent: "text-warn",
-    ring: "border-warn/40",
-    bg: "bg-warn/5",
+    stripe: "border-l-warn",
   },
 };
 
-/**
- * Consistent card for surfacing analytical insights — observations, risks,
- * opportunities, warnings, recommendations. Renders a small icon + label,
- * headline, optional body / why-it-matters section and a priority pill.
- */
 export function InsightCard({
   kind,
   title,
@@ -89,21 +77,13 @@ export function InsightCard({
   return (
     <article
       className={clsx(
-        "rounded-xl border p-4",
-        style.ring,
-        style.bg,
+        "rounded-lg border border-line border-l-2 bg-bg-soft p-3.5",
+        style.stripe,
         className,
       )}
     >
       <div className="flex items-center gap-2">
-        <span
-          className={clsx(
-            "inline-flex h-5 w-5 items-center justify-center rounded-md border font-semibold text-[11px]",
-            style.ring,
-            style.accent,
-          )}
-          aria-hidden
-        >
+        <span className={clsx("text-xs font-semibold", style.accent)} aria-hidden>
           {style.icon}
         </span>
         <span
@@ -117,28 +97,28 @@ export function InsightCard({
         {priority && (
           <span
             className={clsx(
-              "ml-auto rounded-md border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider",
+              "ml-auto rounded border px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase tracking-wider",
               priority === "high"
-                ? "border-bad/50 bg-bad/10 text-bad"
+                ? "border-bad/40 bg-bad-soft text-bad"
                 : priority === "medium"
-                  ? "border-warn/50 bg-warn/10 text-warn"
-                  : "border-line bg-bg-hover text-ink-muted",
+                  ? "border-warn/40 bg-warn-soft text-warn"
+                  : "border-line bg-bg-card text-ink-muted",
             )}
           >
             {priority}
           </span>
         )}
       </div>
-      <h4 className="mt-2 text-sm font-medium text-ink leading-snug">
+      <h4 className="mt-1.5 text-sm font-medium text-ink leading-snug">
         {title}
       </h4>
       {body && (
-        <div className="mt-2 text-xs text-ink-muted leading-relaxed">
+        <div className="mt-1.5 text-xs text-ink-muted leading-relaxed">
           {body}
         </div>
       )}
       {whyItMatters && (
-        <div className="mt-3 border-t border-line/70 pt-3">
+        <div className="mt-2.5 border-t border-line pt-2.5">
           <div className="label mb-1">Why it matters</div>
           <div className="text-xs text-ink-muted leading-relaxed">
             {whyItMatters}
@@ -146,7 +126,7 @@ export function InsightCard({
         </div>
       )}
       {confidence && (
-        <div className="mt-3 text-[10px] uppercase tracking-widest text-ink-faint">
+        <div className="mt-2.5 text-[10px] uppercase tracking-widest text-ink-faint">
           Confidence · {confidence}
         </div>
       )}

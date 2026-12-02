@@ -12,17 +12,17 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const BASE =
-  "inline-flex items-center justify-center gap-2 font-medium rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-muted/60 focus-visible:ring-offset-1 focus-visible:ring-offset-bg disabled:opacity-50 disabled:pointer-events-none";
+  "inline-flex items-center justify-center gap-2 font-medium rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:ring-offset-1 focus-visible:ring-offset-bg disabled:opacity-50 disabled:pointer-events-none";
 
 const VARIANT: Record<Variant, string> = {
   primary:
-    "bg-brand-soft border border-brand-muted text-ink hover:bg-brand-muted/40",
+    "bg-brand border border-brand text-[#061812] font-semibold hover:bg-brand-strong",
   secondary:
-    "bg-bg-soft border border-line text-ink hover:bg-bg-hover",
+    "bg-bg-elev border border-line-strong text-ink hover:bg-bg-hover",
   ghost:
     "text-ink-muted hover:text-ink hover:bg-bg-hover",
   danger:
-    "border border-bad/40 text-bad hover:bg-bad/10",
+    "border border-bad/40 bg-bad-soft/60 text-bad hover:bg-bad/15",
 };
 
 const SIZE: Record<Size, string> = {
@@ -43,10 +43,12 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       {...rest}
     >
       {loading && (
-        <span className="relative flex h-2 w-2">
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand opacity-70" />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-brand" />
-        </span>
+        <span
+          className={clsx(
+            "inline-block h-2 w-2 rounded-full animate-pulseSoft",
+            variant === "primary" ? "bg-[#061812]" : "bg-brand",
+          )}
+        />
       )}
       {children}
     </button>

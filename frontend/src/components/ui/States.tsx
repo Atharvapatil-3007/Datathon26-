@@ -1,9 +1,6 @@
 import { PropsWithChildren, ReactNode } from "react";
 import clsx from "clsx";
 
-/* -------------------------------------------------------------------------
- * Loading states
- * ------------------------------------------------------------------------- */
 export function LoadingState({
   message = "Loading…",
   className,
@@ -20,16 +17,12 @@ export function LoadingState({
       role="status"
       aria-live="polite"
     >
-      <span className="relative flex h-2.5 w-2.5">
-        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand opacity-70" />
-        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-brand" />
-      </span>
+      <span className="h-2.5 w-2.5 rounded-full bg-brand animate-pulseSoft" />
       <span>{message}</span>
     </div>
   );
 }
 
-/** Loading state that shows a progression checklist of completed subtasks. */
 export function ProgressLoader({
   title = "Working…",
   done,
@@ -42,18 +35,15 @@ export function ProgressLoader({
   upcoming?: string[];
 }) {
   return (
-    <div className="rounded-xl border border-line bg-bg-soft/50 p-5">
+    <div className="rounded-xl border border-line bg-bg-soft p-5">
       <div className="flex items-center gap-3 mb-4">
-        <span className="relative flex h-2.5 w-2.5">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand opacity-70" />
-          <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-brand" />
-        </span>
+        <span className="h-2.5 w-2.5 rounded-full bg-brand animate-pulseSoft" />
         <span className="text-sm font-medium text-ink">{title}</span>
       </div>
       <ol className="space-y-2 text-sm">
         {done.map((d) => (
           <li key={d} className="flex items-center gap-2 text-ink-muted">
-            <span className="h-5 w-5 inline-flex items-center justify-center rounded-full bg-good/15 text-good text-[11px]">
+            <span className="h-5 w-5 inline-flex items-center justify-center rounded-full bg-good-soft text-good text-[11px]">
               ✓
             </span>
             <span className="text-ink">{d}</span>
@@ -80,9 +70,6 @@ export function ProgressLoader({
   );
 }
 
-/* -------------------------------------------------------------------------
- * Empty state
- * ------------------------------------------------------------------------- */
 export function EmptyState({
   title,
   hint,
@@ -103,7 +90,7 @@ export function EmptyState({
         className,
       )}
     >
-      <div className="h-12 w-12 rounded-xl bg-bg-hover border border-line flex items-center justify-center text-ink-faint mb-4">
+      <div className="h-12 w-12 rounded-xl bg-bg-elev border border-line flex items-center justify-center text-ink-faint mb-4">
         {icon ?? (
           <svg viewBox="0 0 24 24" fill="none" className="h-6 w-6">
             <path
@@ -126,9 +113,6 @@ export function EmptyState({
   );
 }
 
-/* -------------------------------------------------------------------------
- * Banners
- * ------------------------------------------------------------------------- */
 export function ErrorBanner({
   title,
   detail,
@@ -145,7 +129,7 @@ export function ErrorBanner({
   return (
     <div
       className={clsx(
-        "rounded-lg border border-bad/40 bg-bad/10 px-4 py-3 text-sm text-ink flex items-start justify-between gap-3",
+        "rounded-lg border border-bad/40 bg-bad-soft px-4 py-3 text-sm text-ink flex items-start justify-between gap-3",
         className,
       )}
       role="alert"
@@ -191,11 +175,11 @@ export function ErrorBanner({
 export function InfoBanner({ children }: PropsWithChildren) {
   return (
     <div
-      className="rounded-lg border border-brand-muted/40 bg-brand-soft/30 px-4 py-3 text-sm text-ink flex items-start gap-3"
+      className="rounded-lg border border-brand-muted/50 bg-brand-soft px-4 py-3 text-sm text-ink flex items-start gap-3"
       role="status"
     >
       <span
-        className="mt-0.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-soft border border-brand-muted text-brand text-[11px] font-semibold"
+        className="mt-0.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand/20 text-brand text-[11px] font-semibold"
         aria-hidden
       >
         i
@@ -210,11 +194,11 @@ export function InfoBanner({ children }: PropsWithChildren) {
 export function WarningBanner({ children }: PropsWithChildren) {
   return (
     <div
-      className="rounded-lg border border-warn/40 bg-warn/5 px-4 py-3 text-sm text-ink flex items-start gap-3"
+      className="rounded-lg border border-warn/40 bg-warn-soft px-4 py-3 text-sm text-ink flex items-start gap-3"
       role="status"
     >
       <span
-        className="mt-0.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-warn/15 text-warn text-[11px] font-semibold"
+        className="mt-0.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-warn/20 text-warn text-[11px] font-semibold"
         aria-hidden
       >
         ⚠

@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import clsx from "clsx";
 import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Button } from "@/components/ui/Button";
@@ -8,13 +9,15 @@ import { StatusBadge } from "@/components/ui/Badges";
 import { api, ApiError } from "@/lib/api";
 import { fmtBytes, fmtInt, fmtRelative } from "@/lib/format";
 import { rememberDataset } from "@/lib/assistantContext";
-import type { DatasetSummary } from "@/lib/types";
+import type { DatasetStatus, DatasetSummary } from "@/lib/types";
 
 export default function DatasetsPage() {
   const navigate = useNavigate();
   const [rows, setRows] = useState<DatasetSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | DatasetStatus>("all");
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -47,39 +50,52 @@ export default function DatasetsPage() {
   const total = rows?.length ?? 0;
   const validated = rows?.filter((r) => r.status === "validated").length ?? 0;
   const failed = rows?.filter((r) => r.status === "failed").length ?? 0;
+  const totalRows = rows?.reduce((acc, r) => acc + (r.row_count ?? 0), 0) ?? 0;
+  const totalBytes = rows?.reduce((acc, r) => acc + (r.file_size ?? 0), 0) ?? 0;
+
+  const filtered = useMemo(() => {
+    if (!rows) return null;
+    const q = search.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (statusFilter !== "all" && r.status !== statusFilter) return false;
+      if (
+        q &&
+        !r.original_filename.toLowerCase().includes(q) &&
+        !r.file_format.toLowerCase().includes(q) &&
+        !r.id.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [rows, search, statusFilter]);
 
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Workspace"
+        eyebrow="Workspace inventory"
         title="Datasets"
-        subtitle="Every dataset you've ingested — profiled, ready for analysis, sorted newest first."
+        subtitle="Every dataset you've ingested — profiled, validated, and ready for financial analysis."
         actions={
           <Link to="/upload">
             <Button variant="primary">+ Upload dataset</Button>
           </Link>
         }
-        meta={
-          rows && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="chip">
-                <span className="inline-block h-1.5 w-1.5 rounded-full bg-brand" />
-                {fmtInt(total)} total
-              </span>
-              <span className="chip text-good">
-                <span className="inline-block h-1.5 w-1.5 rounded-full bg-good" />
-                {fmtInt(validated)} validated
-              </span>
-              {failed > 0 && (
-                <span className="chip text-bad">
-                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-bad" />
-                  {fmtInt(failed)} failed
-                </span>
-              )}
-            </div>
-          )
-        }
       />
+
+      {rows && rows.length > 0 && (
+        <div className="panel-strip grid grid-cols-2 sm:grid-cols-4 divide-x divide-y sm:divide-y-0 divide-line overflow-hidden">
+          <SummaryTile label="Total datasets" value={fmtInt(total)} tone="brand" />
+          <SummaryTile
+            label="Validated"
+            value={fmtInt(validated)}
+            tone="good"
+            hint={failed > 0 ? `${failed} failed` : "All healthy"}
+          />
+          <SummaryTile label="Indexed records" value={fmtInt(totalRows)} />
+          <SummaryTile label="Storage footprint" value={fmtBytes(totalBytes)} />
+        </div>
+      )}
 
       {error && <ErrorBanner title="Could not load datasets" detail={error} />}
 
@@ -107,77 +123,154 @@ export default function DatasetsPage() {
             }
           />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-bg-soft border-b border-line">
-                <tr className="text-left text-[11px] uppercase tracking-[0.08em] text-ink-faint">
-                  <th className="px-5 py-3 font-medium">Dataset</th>
-                  <th className="px-5 py-3 font-medium">Format</th>
-                  <th className="px-5 py-3 font-medium text-right">Rows</th>
-                  <th className="px-5 py-3 font-medium text-right">Cols</th>
-                  <th className="px-5 py-3 font-medium text-right">Size</th>
-                  <th className="px-5 py-3 font-medium">Status</th>
-                  <th className="px-5 py-3 font-medium">Ingested</th>
-                  <th className="px-5 py-3" aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className="cursor-pointer transition-colors"
-                    onClick={() => {
-                      rememberDataset(row.id, row.original_filename);
-                      navigate(`/datasets/${row.id}`);
-                    }}
+          <>
+            <div className="px-5 py-3.5 border-b border-line flex flex-wrap items-center justify-between gap-3">
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search datasets by name, format or ID…"
+                className="input w-full sm:w-72 py-1.5"
+              />
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(["all", "validated", "processing", "failed"] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStatusFilter(st)}
+                    className={clsx(
+                      "px-2.5 py-1 text-[11px] rounded-md border capitalize transition-colors",
+                      statusFilter === st
+                        ? "border-brand text-brand bg-brand-soft"
+                        : "border-line text-ink-muted hover:text-ink hover:bg-bg-hover",
+                    )}
                   >
-                    <td className="px-5 py-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="h-8 w-8 rounded-md bg-bg-soft border border-line inline-flex items-center justify-center text-ink-muted shrink-0">
-                          <IconDoc />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="font-medium text-ink truncate max-w-[300px]">
-                            {row.original_filename}
-                          </div>
-                          <div className="text-[11px] text-ink-faint font-mono truncate max-w-[300px]">
-                            {row.id}
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-bg-soft/70 border-b border-line">
+                  <tr className="text-left text-[11px] font-medium text-ink-faint">
+                    <th className="px-5 py-2.5 font-medium">Dataset</th>
+                    <th className="px-5 py-2.5 font-medium">Format</th>
+                    <th className="px-5 py-2.5 font-medium text-right">Rows</th>
+                    <th className="px-5 py-2.5 font-medium text-right">Cols</th>
+                    <th className="px-5 py-2.5 font-medium text-right">Size</th>
+                    <th className="px-5 py-2.5 font-medium">Status</th>
+                    <th className="px-5 py-2.5 font-medium">Ingested</th>
+                    <th className="px-5 py-2.5 text-right font-medium">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {(filtered ?? []).map((row) => (
+                    <tr
+                      key={row.id}
+                      className="cursor-pointer transition-colors"
+                      onClick={() => {
+                        rememberDataset(row.id, row.original_filename);
+                        navigate(`/datasets/${row.id}`);
+                      }}
+                    >
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="h-9 w-9 rounded-lg bg-bg-soft border border-line inline-flex items-center justify-center text-brand shrink-0">
+                            <IconDoc />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-medium text-ink truncate max-w-[280px]">
+                              {row.original_filename}
+                            </div>
+                            <div className="text-[11px] text-ink-faint font-mono truncate max-w-[280px]">
+                              {row.id}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="px-5 py-3 text-ink-muted uppercase text-[11px] font-medium tracking-wider">
-                      {row.file_format}
-                    </td>
-                    <td className="px-5 py-3 text-ink num">{fmtInt(row.row_count)}</td>
-                    <td className="px-5 py-3 text-ink num">{fmtInt(row.column_count)}</td>
-                    <td className="px-5 py-3 text-ink-muted num">{fmtBytes(row.file_size)}</td>
-                    <td className="px-5 py-3">
-                      <StatusBadge value={row.status} />
-                    </td>
-                    <td className="px-5 py-3 text-ink-muted text-xs">
-                      {fmtRelative(row.created_at)}
-                    </td>
-                    <td className="px-5 py-3 text-right">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteRow(row.id);
-                        }}
-                        className="text-xs text-ink-faint hover:text-bad transition-colors disabled:opacity-40"
-                        disabled={deletingId === row.id}
-                        aria-label={`Delete ${row.original_filename}`}
-                      >
-                        {deletingId === row.id ? "Deleting…" : "Delete"}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span className="badge uppercase font-mono text-[10px] tracking-wider">
+                          {row.file_format}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5 text-ink num">{fmtInt(row.row_count)}</td>
+                      <td className="px-5 py-3.5 text-ink num">{fmtInt(row.column_count)}</td>
+                      <td className="px-5 py-3.5 text-ink-muted num">{fmtBytes(row.file_size)}</td>
+                      <td className="px-5 py-3.5">
+                        <StatusBadge value={row.status} />
+                      </td>
+                      <td className="px-5 py-3.5 text-ink-muted text-xs whitespace-nowrap">
+                        {fmtRelative(row.created_at)}
+                      </td>
+                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                          <Link
+                            to={`/datasets/${row.id}`}
+                            onClick={() => rememberDataset(row.id, row.original_filename)}
+                            className="btn-xs rounded-md border border-line bg-bg-soft text-ink-muted hover:text-ink hover:border-brand-muted transition-colors"
+                          >
+                            Profile
+                          </Link>
+                          {row.status === "validated" && (
+                            <Link
+                              to={`/datasets/${row.id}/analysis`}
+                              onClick={() => rememberDataset(row.id, row.original_filename)}
+                              className="btn-xs rounded-md border border-brand-muted/60 bg-brand-soft text-brand hover:bg-brand-muted/30 transition-colors"
+                            >
+                              Analyze
+                            </Link>
+                          )}
+                          <button
+                            onClick={() => deleteRow(row.id)}
+                            className="text-xs text-ink-faint hover:text-bad transition-colors disabled:opacity-40 px-1.5 py-1"
+                            disabled={deletingId === row.id}
+                            aria-label={`Delete ${row.original_filename}`}
+                          >
+                            {deletingId === row.id ? "Deleting…" : "Delete"}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {filtered && filtered.length === 0 && (
+                <div className="p-8 text-center text-sm text-ink-muted">
+                  No datasets match your search or status filter.
+                </div>
+              )}
+            </div>
+          </>
         )}
       </Card>
+    </div>
+  );
+}
+
+function SummaryTile({
+  label,
+  value,
+  hint,
+  tone,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  tone?: "brand" | "good";
+}) {
+  return (
+    <div className="px-4 py-3.5">
+      <div className="text-xs font-medium text-ink-muted">{label}</div>
+      <div
+        className={clsx(
+          "mt-1 text-2xl font-mono font-medium tabular-nums",
+          tone === "brand" ? "text-brand" : tone === "good" ? "text-good" : "text-ink",
+        )}
+      >
+        {value}
+      </div>
+      {hint && <div className="mt-1 text-[11px] text-ink-faint">{hint}</div>}
     </div>
   );
 }

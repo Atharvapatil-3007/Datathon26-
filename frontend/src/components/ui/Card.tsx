@@ -8,9 +8,7 @@ interface CardProps extends PropsWithChildren {
   eyebrow?: string;
   className?: string;
   bodyClassName?: string;
-  /** Enable hover-lift interaction. */
   hover?: boolean;
-  /** Use the raised elevation variant. */
   raised?: boolean;
 }
 
@@ -25,30 +23,35 @@ export function Card({
   hover,
   raised,
 }: CardProps) {
+  const hasHeader = Boolean(title || action || eyebrow);
   return (
     <section
       className={clsx(
         raised ? "card-raised" : "card",
         hover && "card-hover",
+        "overflow-hidden",
         className,
       )}
     >
-      {(title || action || eyebrow) && (
-        <header className="flex items-start justify-between gap-4 px-5 pt-5 pb-3">
-          <div className="min-w-0">
-            {eyebrow && <div className="eyebrow mb-1.5">{eyebrow}</div>}
+      {hasHeader && (
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-bg-soft/50 px-5 py-3">
+          <div className="min-w-0 flex-1">
+            {eyebrow && <div className="eyebrow mb-0.5">{eyebrow}</div>}
             {title && <h2 className="section-title">{title}</h2>}
             {subtitle && <p className="section-subtitle">{subtitle}</p>}
           </div>
           {action && <div className="shrink-0">{action}</div>}
         </header>
       )}
-      <div className={clsx("px-5 pb-5", bodyClassName)}>{children}</div>
+      <div className={clsx("p-5", bodyClassName)}>{children}</div>
     </section>
   );
 }
 
-export function CardGrid({ children, className }: PropsWithChildren<{ className?: string }>) {
+export function CardGrid({
+  children,
+  className,
+}: PropsWithChildren<{ className?: string }>) {
   return (
     <div
       className={clsx(

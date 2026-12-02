@@ -5,10 +5,6 @@ import { fmtInt, fmtRelative } from "@/lib/format";
 import type { DatasetSummary } from "@/lib/types";
 import { LoadingState, ErrorBanner, EmptyState } from "@/components/ui/States";
 
-/**
- * Compact list of datasets a user can pick from. Used by merger + benchmark
- * modes to select the "other" dataset. The one currently open is excluded.
- */
 export function DatasetPicker({
   excludeId,
   selectedId,
@@ -41,10 +37,12 @@ export function DatasetPicker({
 
   return (
     <div>
-      <div className="mb-2 flex items-baseline justify-between">
-        <div className="label">{label}</div>
-        {hint && <div className="text-[11px] text-ink-faint">{hint}</div>}
-      </div>
+      {(label || hint) && (
+        <div className="mb-2 flex items-baseline justify-between">
+          <div className="label">{label}</div>
+          {hint && <div className="text-[11px] text-ink-faint">{hint}</div>}
+        </div>
+      )}
       {error && <ErrorBanner title="Couldn't list datasets" detail={error} />}
       {rows === null && !error && <LoadingState message="Loading datasets…" />}
       {rows && rows.length === 0 && (
@@ -54,17 +52,18 @@ export function DatasetPicker({
         />
       )}
       {rows && rows.length > 0 && (
-        <div className="border border-line rounded-lg divide-y divide-line max-h-72 overflow-y-auto bg-bg-soft/40">
+        <div className="border border-line rounded-xl divide-y divide-line max-h-72 overflow-y-auto bg-bg-soft">
           {rows.map((r) => {
             const selected = r.id === selectedId;
             return (
               <button
                 key={r.id}
+                type="button"
                 onClick={() => onSelect(r)}
                 className={clsx(
-                  "w-full text-left px-4 py-2.5 transition-colors flex items-center justify-between gap-3",
+                  "w-full text-left px-4 py-3 transition-colors flex items-center justify-between gap-3",
                   selected
-                    ? "bg-brand-soft/60 border-l-2 border-brand"
+                    ? "bg-brand-soft border-l-2 border-brand"
                     : "hover:bg-bg-hover",
                 )}
               >
@@ -72,12 +71,12 @@ export function DatasetPicker({
                   <div className="text-sm font-medium text-ink truncate">
                     {r.original_filename}
                   </div>
-                  <div className="text-[11px] text-ink-faint mt-0.5">
+                  <div className="text-[11px] text-ink-faint mt-0.5 font-mono">
                     {fmtInt(r.row_count)} rows · {fmtInt(r.column_count)} cols · {fmtRelative(r.created_at)}
                   </div>
                 </div>
                 {selected && (
-                  <span className="text-brand text-xs font-medium">Selected</span>
+                  <span className="text-brand text-xs font-semibold">Selected</span>
                 )}
               </button>
             );

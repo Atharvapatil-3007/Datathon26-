@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Button } from "@/components/ui/Button";
@@ -71,16 +71,21 @@ export default function BenchmarkAnalysisPage() {
         title="Competitor & market benchmarking"
         subtitle={
           dataset
-            ? `Compare ${dataset.original_filename} against a competitor and an optional market/industry reference.`
+            ? `Benchmark ${dataset.original_filename} against a competitor and an optional market/industry baseline.`
             : "Compare your company against a competitor and market benchmark."
+        }
+        actions={
+          <Link to={`/datasets/${datasetId}/analysis`}>
+            <Button size="sm">Switch mode</Button>
+          </Link>
         }
       />
 
       {!result && !running && (
         <Card
-          eyebrow="Configuration"
+          eyebrow="Benchmark setup"
           title="Configure the comparison"
-          subtitle="A competitor dataset is required. A market/industry benchmark is optional but enriches the comparison."
+          subtitle="A competitor dataset is required. A market/industry benchmark is optional and adds a third reference line."
         >
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <YourCompanyCard dataset={dataset} />
@@ -100,7 +105,7 @@ export default function BenchmarkAnalysisPage() {
               optional
             />
           </div>
-          <div className="mt-6 flex items-center justify-end gap-2">
+          <div className="mt-6 pt-4 border-t border-line flex items-center justify-end gap-2">
             <Button
               variant="primary"
               onClick={run}
@@ -138,19 +143,19 @@ function YourCompanyCard({ dataset }: { dataset: DatasetSummary | null }) {
     <div>
       <div className="mb-2 flex items-baseline justify-between">
         <div className="label">Your Company Dataset</div>
-        <div className="text-[11px] text-good">Ready</div>
+        <div className="text-[11px] text-good font-mono">READY</div>
       </div>
-      <div className="rounded-lg border border-good/40 bg-good/5 px-4 py-3">
+      <div className="rounded-xl border border-good/40 bg-good-soft/45 px-4 py-3.5">
         <div className="flex items-center gap-2">
-          <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-good/20 text-good text-[10px]">
+          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-good/20 text-good text-[11px] font-semibold">
             ✓
           </span>
-          <div className="text-sm font-medium text-ink truncate">
+          <div className="text-sm font-semibold text-ink truncate">
             {dataset?.original_filename ?? "Loading…"}
           </div>
         </div>
         <div className="text-[11px] text-ink-muted mt-1.5">
-          Already validated and profiled through Phase 1 + Phase 2.
+          Validated and profiled through Phase 1 + Phase 2.
         </div>
       </div>
     </div>

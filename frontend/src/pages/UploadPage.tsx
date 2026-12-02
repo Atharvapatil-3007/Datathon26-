@@ -12,14 +12,6 @@ import { fmtBytes } from "@/lib/format";
 import { rememberDataset } from "@/lib/assistantContext";
 import type { HealthResponse } from "@/lib/types";
 
-/* -------------------------------------------------------------------------
- * Upload flow — Phase 1
- *
- * A premium drop-zone that runs the file through the ingestion pipeline:
- *   Upload → Detect format → Validate → Understand (profile) → Ready.
- * The visual language mirrors an enterprise onboarding flow.
- * ------------------------------------------------------------------------- */
-
 const ACCEPTED_LABELS = [
   "CSV",
   "TSV",
@@ -64,7 +56,6 @@ export default function UploadPage() {
   const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
 
-  // Advanced options
   const [sheetName, setSheetName] = useState("");
   const [tableName, setTableName] = useState("");
   const [delimiter, setDelimiter] = useState("");
@@ -81,7 +72,7 @@ export default function UploadPage() {
     setStage(0);
     let idx = 0;
     const timer = window.setInterval(() => {
-      idx = Math.min(idx + 1, STAGES.length - 2); // stop just before "ready" until success
+      idx = Math.min(idx + 1, STAGES.length - 2);
       setStage(idx);
     }, 700);
     return () => window.clearInterval(timer);
@@ -117,7 +108,6 @@ export default function UploadPage() {
       });
       setStage(STAGES.length - 1);
       rememberDataset(result.dataset_id, result.filename);
-      // Brief pause so the "ready" step is visible before the page transitions.
       setTimeout(() => navigate(`/datasets/${result.dataset_id}`), 350);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -132,15 +122,15 @@ export default function UploadPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Phase 1 · Ingest"
+        eyebrow="Phase 1 · Ingestion studio"
         title="Ingest a financial dataset"
-        subtitle={`Drop a file — ${BRAND.name} validates it, understands its structure and opens the intelligence dashboard automatically.`}
+        subtitle={`Drop a file — ${BRAND.name} validates it, profiles every column, and launches the intelligence dashboard automatically.`}
       />
 
       {health && !health.supabase_configured && (
         <InfoBanner>
           Running in <strong className="font-medium">local storage</strong> mode
-          (no Supabase configured). Uploaded files live under{" "}
+          (no Supabase configured). Uploaded files are stored under{" "}
           <code className="text-brand">.local_storage/</code> in the backend.
         </InfoBanner>
       )}
@@ -158,7 +148,7 @@ export default function UploadPage() {
           {uploading ? (
             <UploadingPanel stage={stage} filename={file?.name ?? ""} />
           ) : (
-            <div className="p-5">
+            <div className="p-5 sm:p-6">
               <DropZone
                 file={file}
                 dragOver={dragOver}
@@ -180,12 +170,14 @@ export default function UploadPage() {
                 onChange={onInputChange}
               />
 
-              <div className="mt-5 flex items-center justify-between gap-3">
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
                 <button
+                  type="button"
                   onClick={() => setShowAdvanced((v) => !v)}
-                  className="text-xs text-ink-muted hover:text-ink transition-colors"
+                  className="text-xs text-ink-muted hover:text-ink transition-colors inline-flex items-center gap-1.5"
                 >
-                  {showAdvanced ? "Hide" : "Show"} advanced options
+                  <span className={clsx("transition-transform", showAdvanced && "rotate-90")}>▶</span>
+                  {showAdvanced ? "Hide" : "Show"} parser overrides
                 </button>
                 <div className="flex items-center gap-2">
                   {file && (
@@ -199,7 +191,7 @@ export default function UploadPage() {
                     disabled={!file}
                     size="md"
                   >
-                    Ingest dataset
+                    Ingest &amp; profile →
                   </Button>
                 </div>
               </div>
@@ -230,16 +222,12 @@ export default function UploadPage() {
           )}
         </Card>
 
-        {/* Right rail — pipeline explainer */}
         <PipelineExplainer />
       </div>
     </div>
   );
 }
 
-/* -------------------------------------------------------------------------
- * Drop zone
- * ------------------------------------------------------------------------- */
 function DropZone({
   file,
   dragOver,
@@ -273,25 +261,28 @@ function DropZone({
       tabIndex={0}
       aria-label="Upload dataset — click or drop a file"
       className={clsx(
-        "group rounded-2xl border-2 border-dashed px-6 py-14 text-center cursor-pointer transition-all",
+        "group rounded-2xl border-2 border-dashed px-6 py-14 text-center cursor-pointer transition-colors",
         dragOver
-          ? "border-brand bg-brand-soft/50 shadow-glow"
-          : "border-line hover:border-brand-muted hover:bg-bg-hover/50",
+          ? "border-brand bg-brand-soft"
+          : file
+            ? "border-brand-muted bg-brand-soft/40"
+            : "border-line hover:border-brand-muted hover:bg-bg-hover/40",
       )}
     >
       {file ? (
         <div className="flex flex-col items-center gap-2">
-          <div className="h-14 w-14 rounded-xl bg-brand-soft border border-brand-muted flex items-center justify-center text-brand shadow-insetTop">
+          <div className="h-14 w-14 rounded-xl bg-brand-soft border border-brand-muted flex items-center justify-center text-brand">
             <FileIcon />
           </div>
-          <p className="font-medium text-ink text-lg">{file.name}</p>
-          <p className="text-xs text-ink-muted">{fmtBytes(file.size)}</p>
+          <p className="font-semibold text-ink text-lg">{file.name}</p>
+          <p className="text-xs font-mono text-ink-muted">{fmtBytes(file.size)}</p>
           <button
+            type="button"
             onClick={(e) => {
               e.stopPropagation();
               onClear();
             }}
-            className="text-xs text-ink-muted hover:text-ink underline underline-offset-2 mt-1"
+            className="text-xs text-brand hover:text-brand-strong underline underline-offset-2 mt-1"
           >
             Choose a different file
           </button>
@@ -302,14 +293,14 @@ function DropZone({
             <UploadIcon />
           </div>
           <p className="text-base text-ink font-medium">
-            <span className="text-brand">Click to browse</span> or drop a file here
+            <span className="text-brand">Click to browse</span> or drop a dataset file here
           </p>
           <p className="text-xs text-ink-muted max-w-md">
-            Encrypted upload · never modified · streamed straight to the profiling pipeline.
+            Read-only profiling · never mutates source records · streams straight to validation.
           </p>
           <div className="mt-2 flex flex-wrap justify-center gap-1.5">
             {ACCEPTED_LABELS.map((l) => (
-              <span key={l} className="chip">
+              <span key={l} className="chip font-mono text-[10px]">
                 {l}
               </span>
             ))}
@@ -320,17 +311,14 @@ function DropZone({
   );
 }
 
-/* -------------------------------------------------------------------------
- * Uploading panel — step tracker + soft progress
- * ------------------------------------------------------------------------- */
 function UploadingPanel({ stage, filename }: { stage: number; filename: string }) {
   return (
-    <div className="p-6">
+    <div className="p-8">
       <div className="text-center max-w-md mx-auto">
-        <div className="eyebrow">Understanding your dataset</div>
-        <h3 className="mt-1 heading-2 truncate">{filename}</h3>
+        <div className="eyebrow">Running ingestion pipeline</div>
+        <h3 className="mt-1.5 heading-2 truncate">{filename}</h3>
         <p className="mt-1.5 text-xs text-ink-muted">
-          Validating structure, inferring types, computing distributions.
+          Validating structure, inferring column types, computing distributions and quality scores.
         </p>
       </div>
       <div className="mt-8">
@@ -340,30 +328,27 @@ function UploadingPanel({ stage, filename }: { stage: number; filename: string }
   );
 }
 
-/* -------------------------------------------------------------------------
- * Right rail — pipeline explainer
- * ------------------------------------------------------------------------- */
 function PipelineExplainer() {
   const items = [
     {
       title: "Ingestion & validation",
-      body: "File is detected, schema is inferred, and integrity checks run before anything is stored.",
+      body: "Format is detected, schema is inferred, and structural integrity checks run before storage.",
     },
     {
-      title: "Understanding your data",
-      body: "Column types, distributions, missing values, duplicates and correlations are profiled automatically.",
+      title: "Automated profiling",
+      body: "Types, completeness, duplicates, distributions, correlations and IQR outliers are computed automatically.",
     },
     {
       title: "Financial intelligence",
-      body: "Self, merger and benchmark analysis pipelines unlock once the profile is ready.",
+      body: "Self financial health, M&A scenarios and competitive benchmarks unlock immediately after profiling.",
     },
   ];
   return (
-    <Card eyebrow="How ingestion works" title="From raw file to insights">
+    <Card eyebrow="Pipeline architecture" title="From raw file to intelligence">
       <ol className="space-y-4">
         {items.map((it, i) => (
           <li key={it.title} className="flex gap-3">
-            <span className="flex-shrink-0 h-6 w-6 inline-flex items-center justify-center rounded-md bg-brand-soft border border-brand-muted text-brand text-[11px] font-semibold">
+            <span className="flex-shrink-0 h-6 w-6 inline-flex items-center justify-center rounded-md bg-brand-soft border border-brand-muted text-brand text-[11px] font-mono font-semibold">
               {i + 1}
             </span>
             <div>
@@ -375,20 +360,17 @@ function PipelineExplainer() {
           </li>
         ))}
       </ol>
-      <div className="mt-5 rounded-lg border border-line bg-bg-soft/50 p-3 text-[11px] text-ink-faint leading-relaxed">
-        We never mutate your data. Every derived metric declares whether it was
-        <span className="text-ink"> reported</span>,
-        <span className="text-ink"> calculated</span>,
-        <span className="text-ink"> estimated</span> or
-        <span className="text-ink"> scenario</span>.
+      <div className="mt-4 rounded-lg border border-line bg-bg-soft px-3.5 py-2.5 text-xs text-ink-faint leading-relaxed">
+        Source files are never altered. Every derived metric explicitly tags whether it is{" "}
+        <span className="text-good">reported</span>,{" "}
+        <span className="text-brand">calculated</span>,{" "}
+        <span className="text-warn">estimated</span> or{" "}
+        <span className="text-info">scenario</span>.
       </div>
     </Card>
   );
 }
 
-/* -------------------------------------------------------------------------
- * Advanced input
- * ------------------------------------------------------------------------- */
 function AdvancedInput({
   label,
   value,
@@ -414,9 +396,6 @@ function AdvancedInput({
   );
 }
 
-/* -------------------------------------------------------------------------
- * Icons
- * ------------------------------------------------------------------------- */
 function FileIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" className="h-7 w-7">

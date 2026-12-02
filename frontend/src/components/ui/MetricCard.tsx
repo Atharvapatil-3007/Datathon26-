@@ -4,29 +4,16 @@ import { MetricStatusBadge } from "./StatusBadges";
 import type { MetricStatus, MetricUnit } from "@/lib/types";
 import { fmtCompactCurrency, fmtDecimal, fmtInt } from "@/lib/format";
 
-/**
- * Executive KPI card.
- *
- * A single, consistent design used across analysis pages so that the "hero
- * row" (Revenue / Profit / Margin / Cash / Debt / etc.) always feels the
- * same regardless of which page renders it.
- */
 export interface MetricCardProps {
   label: ReactNode;
   value: number | null | undefined;
   unit?: MetricUnit;
   status?: MetricStatus;
-  /** Signed change vs. previous period (e.g. 12.4 for +12.4%). */
   changePct?: number | null;
-  /** Human-readable comparison period (e.g. "vs FY2024"). */
   comparisonLabel?: ReactNode;
-  /** Trend points for a mini sparkline (auto-scaled). */
   trend?: number[];
-  /** Optional supporting text below the value. */
   hint?: ReactNode;
-  /** Highlight variant — used when this card is the "hero" metric. */
   emphasise?: boolean;
-  /** Compact mode: smaller value + no spark. */
   compact?: boolean;
   className?: string;
 }
@@ -45,63 +32,72 @@ export function MetricCard({
   className,
 }: MetricCardProps) {
   const change =
-    changePct === null || changePct === undefined
+    changePct === null || changePct === undefined || !Number.isFinite(changePct)
       ? null
       : { value: changePct, positive: changePct >= 0 };
 
   return (
     <div
       className={clsx(
-        "group relative overflow-hidden rounded-xl border p-4 transition-all",
+        "relative flex flex-col justify-between p-4 transition-colors",
         emphasise
-          ? "border-brand-muted/70 bg-brand-soft/40 shadow-elev"
-          : "border-line bg-bg-card hover:border-brand-muted/40 hover:bg-bg-hover/40",
+          ? "bg-bg-elev border-t-2 border-t-brand"
+          : "bg-bg-card hover:bg-bg-elev/60",
         className,
       )}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="label truncate">{label}</div>
+      <div>
+        <div className="flex items-start justify-between gap-2">
           <div
-            className={clsx(
-              "mt-1.5 font-semibold tracking-tight text-ink tabular-nums",
-              compact ? "text-lg" : "text-2xl",
-            )}
+            className="text-xs font-medium text-ink-muted truncate"
+            title={typeof label === "string" ? label : undefined}
           >
-            {formatValue(value, unit)}
+            {label}
           </div>
+          {status && <MetricStatusBadge value={status} />}
         </div>
-        {status && <MetricStatusBadge value={status} />}
+        <div
+          className={clsx(
+            "mt-1.5 font-mono font-medium tracking-tight text-ink tabular-nums",
+            compact ? "text-lg" : "text-2xl",
+          )}
+        >
+          {formatValue(value, unit)}
+        </div>
       </div>
 
-      {(change || comparisonLabel) && !compact && (
-        <div className="mt-2.5 flex items-center gap-2 text-[11px]">
-          {change && (
-            <span
-              className={clsx(
-                "inline-flex items-center gap-0.5 font-medium tabular-nums",
-                change.positive ? "text-good" : "text-bad",
-              )}
-            >
-              <span aria-hidden>{change.positive ? "▲" : "▼"}</span>
-              {Math.abs(change.value).toFixed(1)}%
-            </span>
-          )}
-          {comparisonLabel && (
-            <span className="text-ink-faint">{comparisonLabel}</span>
-          )}
-        </div>
-      )}
+      <div className="mt-2.5">
+        {(change || comparisonLabel) && !compact && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            {change && (
+              <span
+                className={clsx(
+                  "inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono font-medium tabular-nums",
+                  change.positive ? "bg-good-soft text-good" : "bg-bad-soft text-bad",
+                )}
+              >
+                <span aria-hidden>{change.positive ? "▲" : "▼"}</span>
+                {Math.abs(change.value).toFixed(1)}%
+              </span>
+            )}
+            {comparisonLabel && (
+              <span className="text-ink-faint truncate">{comparisonLabel}</span>
+            )}
+          </div>
+        )}
 
-      {trend && trend.length > 1 && !compact && (
-        <div className="mt-3 h-8">
-          <Sparkline points={trend} positive={change?.positive ?? true} />
-        </div>
-      )}
+        {trend && trend.length > 1 && !compact && (
+          <div className="mt-2.5 h-8">
+            <Sparkline points={trend} positive={change?.positive ?? true} />
+          </div>
+        )}
 
-      {hint && !compact && (
-        <div className="mt-2 text-[11px] text-ink-faint line-clamp-2">{hint}</div>
-      )}
+        {hint && !compact && (
+          <div className="mt-2 text-[11px] text-ink-faint line-clamp-2 leading-snug">
+            {hint}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -124,35 +120,35 @@ function formatValue(value: number | null | undefined, unit: MetricUnit): string
   }
 }
 
-/**
- * Minimal SVG sparkline. Fixed viewBox; the parent controls sizing.
- */
 function Sparkline({ points, positive }: { points: number[]; positive: boolean }) {
   const min = Math.min(...points);
   const max = Math.max(...points);
   const range = max - min || 1;
   const w = 120;
-  const h = 32;
+  const h = 30;
+  const pad = 3;
   const step = points.length > 1 ? w / (points.length - 1) : 0;
   const coords = points.map((p, i) => {
     const x = i * step;
-    const y = h - ((p - min) / range) * h;
+    const y = h - pad - ((p - min) / range) * (h - pad * 2);
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   });
   const path = `M ${coords.join(" L ")}`;
   const areaPath = `${path} L ${w},${h} L 0,${h} Z`;
-  const stroke = positive ? "#4ade80" : "#f87171";
-  const fill = positive ? "rgba(74,222,128,0.14)" : "rgba(248,113,113,0.12)";
+  const stroke = positive ? "#10b981" : "#ef4444";
+  const fill = positive ? "rgba(16,185,129,0.12)" : "rgba(239,68,68,0.10)";
+  const last = coords[coords.length - 1]?.split(",") ?? ["0", "0"];
 
   return (
     <svg
       viewBox={`0 0 ${w} ${h}`}
-      className="w-full h-full"
+      className="w-full h-full overflow-visible"
       preserveAspectRatio="none"
       aria-hidden
     >
       <path d={areaPath} fill={fill} />
-      <path d={path} fill="none" stroke={stroke} strokeWidth="1.5" />
+      <path d={path} fill="none" stroke={stroke} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx={last[0]} cy={last[1]} r="2" fill={stroke} />
     </svg>
   );
 }

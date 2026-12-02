@@ -1,16 +1,13 @@
 import { ReactNode } from "react";
 import clsx from "clsx";
 import { Card } from "@/components/ui/Card";
+import { RECHARTS_TOOLTIP } from "@/components/charts/chartTheme";
 import type { ProfilingResult, SectionStatus } from "@/lib/types";
 
 export type SectionProps = { profile: ProfilingResult };
 
-/**
- * Render a card with a "section unavailable" state whenever the backend
- * returns `status: "unavailable"`. This keeps every dashboard section
- * consistently shaped and forgiving of partial profile failures.
- */
 export function SectionShell({
+  eyebrow,
   title,
   subtitle,
   action,
@@ -20,6 +17,7 @@ export function SectionShell({
   bodyClassName,
   children,
 }: {
+  eyebrow?: string;
   title: string;
   subtitle?: ReactNode;
   action?: ReactNode;
@@ -31,6 +29,7 @@ export function SectionShell({
 }) {
   return (
     <Card
+      eyebrow={eyebrow}
       title={title}
       subtitle={subtitle}
       action={action}
@@ -38,9 +37,9 @@ export function SectionShell({
       bodyClassName={bodyClassName}
     >
       {status && status !== "ok" ? (
-        <p className="text-sm text-ink-muted">
-          {reason ?? "This section is unavailable for the current dataset."}
-        </p>
+        <div className="rounded-md border border-line bg-bg-soft px-4 py-3 text-[13px] text-ink-muted">
+          {reason ?? "Data unavailable for this section."}
+        </div>
       ) : (
         children
       )}
@@ -48,7 +47,7 @@ export function SectionShell({
   );
 }
 
-/** Small KPI tile used across sections. */
+/** Flush ledger cell used inside bordered KPI strips. */
 export function Kpi({
   label,
   value,
@@ -58,55 +57,53 @@ export function Kpi({
   label: string;
   value: ReactNode;
   hint?: ReactNode;
-  tone?: "good" | "warn" | "bad" | "info";
+  tone?: "good" | "warn" | "bad" | "info" | "accent";
 }) {
   return (
-    <div className="rounded-lg border border-line bg-bg-soft/40 p-4">
-      <div className="label">{label}</div>
+    <div className="px-4 py-3.5 bg-bg-card">
+      <div className="text-xs font-medium text-ink-faint">{label}</div>
       <div
         className={clsx(
-          "mt-1 text-2xl font-semibold tracking-tight",
+          "mt-1 text-xl font-mono font-medium tracking-tight tabular-nums",
           tone === "good" && "text-good",
           tone === "warn" && "text-warn",
           tone === "bad" && "text-bad",
           tone === "info" && "text-brand",
+          tone === "accent" && "text-info",
           !tone && "text-ink",
         )}
       >
         {value}
       </div>
-      {hint && <div className="text-xs text-ink-muted mt-1">{hint}</div>}
+      {hint && <div className="text-[11px] text-ink-muted mt-0.5 truncate">{hint}</div>}
     </div>
   );
 }
 
-/** Horizontal progress bar used for missing / quality ratios. */
-export function Bar({ ratio, tone = "warn" }: { ratio: number; tone?: "good" | "warn" | "bad" | "info" }) {
+export function Bar({
+  ratio,
+  tone = "warn",
+}: {
+  ratio: number;
+  tone?: "good" | "warn" | "bad" | "info";
+}) {
   const pct = Math.max(0, Math.min(1, ratio));
   const color =
     tone === "good"
       ? "bg-good"
       : tone === "bad"
-      ? "bg-bad"
-      : tone === "info"
-      ? "bg-brand"
-      : "bg-warn";
+        ? "bg-bad"
+        : tone === "info"
+          ? "bg-brand"
+          : "bg-warn";
   return (
     <div className="h-1.5 w-full rounded-full bg-bg-hover overflow-hidden">
-      <div className={clsx("h-full rounded-full", color)} style={{ width: `${pct * 100}%` }} />
+      <div
+        className={clsx("h-full rounded-full transition-all duration-300", color)}
+        style={{ width: `${pct * 100}%` }}
+      />
     </div>
   );
 }
 
-/** Common chart tooltip color used by Recharts. */
-export const CHART_TOOLTIP_STYLE = {
-  contentStyle: {
-    background: "#141d33",
-    border: "1px solid #243056",
-    borderRadius: 8,
-    fontSize: 12,
-    color: "#e6ebf5",
-  },
-  labelStyle: { color: "#8590aa" },
-  itemStyle: { color: "#e6ebf5" },
-};
+export const CHART_TOOLTIP_STYLE = RECHARTS_TOOLTIP;

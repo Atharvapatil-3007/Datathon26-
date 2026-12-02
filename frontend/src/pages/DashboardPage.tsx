@@ -7,6 +7,7 @@ import { ErrorBanner, InfoBanner, WarningBanner } from "@/components/ui/States";
 import { Tabs, TabItem, TabPanel } from "@/components/ui/Tabs";
 import { PageSkeleton, MetricSkeletonRow } from "@/components/ui/Skeleton";
 import { GradeBadge } from "@/components/ui/Badges";
+import { ScoreRing } from "@/components/ui/ScoreRing";
 import { api, ApiError } from "@/lib/api";
 import { fmtBytes, fmtInt, fmtPercent } from "@/lib/format";
 import { rememberDataset } from "@/lib/assistantContext";
@@ -76,16 +77,40 @@ export default function DashboardPage() {
     }
   }
 
+  const outlierColCount = useMemo(
+    () =>
+      profile
+        ? profile.column_profiles.filter((c) => c.outliers && c.outliers.count > 0).length
+        : 0,
+    [profile],
+  );
+
   const tabs = useMemo<TabItem<TabId>[]>(
     () => [
       { id: "overview", label: "Overview" },
-      { id: "quality", label: "Data quality" },
-      { id: "columns", label: "Columns", hint: profile ? String(profile.column_profiles.length) : undefined },
+      {
+        id: "quality",
+        label: "Data quality",
+        hint: profile ? `${profile.quality.overall_score.toFixed(0)}` : undefined,
+      },
+      {
+        id: "columns",
+        label: "Columns",
+        hint: profile ? String(profile.column_profiles.length) : undefined,
+      },
       { id: "distributions", label: "Distributions" },
-      { id: "correlations", label: "Correlations" },
-      { id: "outliers", label: "Outliers" },
+      {
+        id: "correlations",
+        label: "Correlations",
+        hint: profile && profile.correlations.columns.length > 0 ? String(profile.correlations.columns.length) : undefined,
+      },
+      {
+        id: "outliers",
+        label: "Outliers",
+        hint: profile && outlierColCount > 0 ? String(outlierColCount) : undefined,
+      },
     ],
-    [profile],
+    [profile, outlierColCount],
   );
 
   if (!datasetId) return null;
@@ -115,7 +140,7 @@ export default function DashboardPage() {
         ]}
         eyebrow="Phase 2 · Dataset intelligence"
         title={dataset.original_filename}
-        subtitle="Automatic profiling extracted structure, quality, distributions and relationships in one pass."
+        subtitle="Automated structural profiling, quality telemetry, distributions, correlations and anomaly detection."
         actions={
           <>
             <Button onClick={reprofile} loading={reprofiling} disabled={reprofiling}>
@@ -123,14 +148,13 @@ export default function DashboardPage() {
             </Button>
             {profile && (
               <Link to={`/datasets/${datasetId}/analysis`}>
-                <Button variant="primary">Run analysis →</Button>
+                <Button variant="primary">Run financial analysis →</Button>
               </Link>
             )}
           </>
         }
       />
 
-      {/* Intelligence hero — dataset fingerprint */}
       <IntelligenceHero dataset={dataset} profile={profile} />
 
       {!profile ? (
@@ -167,21 +191,12 @@ export default function DashboardPage() {
           <Tabs items={tabs} active={tab} onChange={setTab} />
 
           <TabPanel id="overview" active={tab === "overview"} className="space-y-6">
-            <Card
-              eyebrow="Summary"
-              title="What the profiler learned"
-              subtitle="Human-readable synthesis of the automatic profiling."
-            >
-              <p className="text-sm text-ink-muted leading-relaxed">
-                {profile.summary_text}
-              </p>
-            </Card>
             <OverviewSection profile={profile} />
           </TabPanel>
 
           <TabPanel id="quality" active={tab === "quality"} className="space-y-6">
             <QualitySection profile={profile} />
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <MissingSection profile={profile} />
               <DuplicatesSection profile={profile} />
             </div>
@@ -205,8 +220,7 @@ export default function DashboardPage() {
             <OutliersSection profile={profile} />
           </TabPanel>
 
-          {/* Dataset Intelligence Chatbot */}
-          <div className="mt-2">
+          <div className="pt-2">
             <ChatPanel
               datasetId={datasetId}
               datasetName={dataset.original_filename}
@@ -219,9 +233,6 @@ export default function DashboardPage() {
   );
 }
 
-/* -------------------------------------------------------------------------
- * Intelligence hero — dataset fingerprint stripe
- * ------------------------------------------------------------------------- */
 function IntelligenceHero({
   dataset,
   profile,
@@ -231,42 +242,77 @@ function IntelligenceHero({
 }) {
   const rows = dataset.row_count ?? profile?.overview.rows ?? null;
   const cols = dataset.column_count ?? profile?.overview.columns ?? null;
+  const missingRatio = profile ? profile.missing.missing_ratio : null;
 
   return (
-    <Card raised className="hero-bg dashboard-fingerprint" bodyClassName="p-0">
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-px bg-line/50 rounded-xl overflow-hidden">
-        <HeroStat label="Rows" value={fmtInt(rows)} sub={fmtBytes(dataset.file_size)} />
+    <div className="panel-strip grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-line overflow-hidden">
+      <div className="lg:col-span-7 p-5 flex flex-col sm:flex-row items-start sm:items-center gap-5">
+        <div className="shrink-0">
+          {profile ? (
+            <ScoreRing
+              score={profile.quality.overall_score}
+              size="sm"
+              grade={profile.quality.grade}
+              label="Quality"
+            />
+          ) : (
+            <div className="h-[88px] w-[88px] rounded-full border-4 border-line flex items-center justify-center text-xs font-mono text-ink-faint">
+              —
+            </div>
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2 mb-1.5">
+            <span className="eyebrow">Profiler synthesis</span>
+            {profile && <GradeBadge value={profile.quality.grade} />}
+            <span className="badge font-mono text-[10px] uppercase">
+              {dataset.file_format ?? "—"}
+            </span>
+          </div>
+          <p className="text-sm text-ink-muted leading-relaxed line-clamp-3">
+            {profile?.summary_text ||
+              "Automated summary unavailable until dataset profiling completes."}
+          </p>
+        </div>
+      </div>
+
+      <div className="lg:col-span-5 grid grid-cols-2 divide-x divide-y divide-line">
+        <HeroStat
+          label="Rows"
+          value={fmtInt(rows)}
+          sub={fmtBytes(dataset.file_size)}
+        />
         <HeroStat
           label="Columns"
           value={fmtInt(cols)}
           sub={
             profile
-              ? `${profile.overview.numerical_columns} numeric · ${profile.overview.categorical_columns} categorical`
-              : undefined
+              ? `${profile.overview.numerical_columns} num · ${profile.overview.categorical_columns} cat`
+              : "Data unavailable"
           }
         />
         <HeroStat
-          label="Missing"
-          value={profile ? fmtPercent(profile.missing.missing_ratio) : "—"}
-          sub={profile ? `${fmtInt(profile.missing.columns_with_missing)} column(s)` : undefined}
-        />
-        <HeroStat
-          label="Quality"
-          value={profile ? profile.quality.overall_score.toFixed(1) : "—"}
-          sub={profile ? `Grade ${profile.quality.grade}` : undefined}
-          badge={profile && <GradeBadge value={profile.quality.grade} />}
-        />
-        <HeroStat
-          label="Format"
-          value={dataset.file_format?.toUpperCase() ?? "—"}
-          sub={
-            profile
-              ? `${fmtInt(profile.metadata.profiling_time_ms)} ms · v${profile.metadata.version}`
-              : undefined
+          label="Cell completeness"
+          value={missingRatio !== null ? fmtPercent(1 - missingRatio) : "—"}
+          sub={profile ? `${fmtInt(profile.missing.columns_with_missing)} col(s) w/ nulls` : "Data unavailable"}
+          barRatio={missingRatio !== null ? Math.max(0, 1 - missingRatio) : undefined}
+          barTone={
+            missingRatio === null
+              ? undefined
+              : missingRatio > 0.15
+                ? "bad"
+                : missingRatio > 0.02
+                  ? "warn"
+                  : "good"
           }
+        />
+        <HeroStat
+          label="Engine telemetry"
+          value={profile ? `${fmtInt(profile.metadata.profiling_time_ms)} ms` : "—"}
+          sub={profile ? `Profiler v${profile.metadata.version}` : "Pending profile"}
         />
       </div>
-    </Card>
+    </div>
   );
 }
 
@@ -274,47 +320,43 @@ function HeroStat({
   label,
   value,
   sub,
-  badge,
+  barRatio,
+  barTone,
 }: {
   label: string;
   value: string;
   sub?: string;
-  badge?: React.ReactNode;
+  barRatio?: number;
+  barTone?: "good" | "warn" | "bad" | "brand";
 }) {
+  const barColor =
+    barTone === "good"
+      ? "bg-good"
+      : barTone === "bad"
+        ? "bg-bad"
+        : barTone === "warn"
+          ? "bg-warn"
+          : "bg-brand";
+
   return (
-    <div className="bg-bg-card px-4 py-4">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <MetricGlyph label={label} />
-          <div className="label">{label}</div>
+    <div className="px-4 py-3.5 flex flex-col justify-between">
+      <div>
+        <div className="label">{label}</div>
+        <div className="mt-1 text-lg font-mono font-semibold text-ink tabular-nums tracking-tight">
+          {value}
         </div>
-        {badge}
       </div>
-      <div className="mt-1 text-2xl font-semibold text-ink tabular-nums tracking-tight">
-        {value}
+      <div className="mt-2">
+        {barRatio !== undefined && (
+          <div className="h-1 w-full rounded-full bg-bg-hover overflow-hidden mb-1.5">
+            <div
+              className={`h-full rounded-full ${barColor}`}
+              style={{ width: `${Math.min(100, Math.max(0, barRatio * 100))}%` }}
+            />
+          </div>
+        )}
+        {sub && <div className="text-[11px] text-ink-faint truncate">{sub}</div>}
       </div>
-      {sub && <div className="text-[11px] text-ink-faint mt-1 truncate">{sub}</div>}
     </div>
-  );
-}
-
-function MetricGlyph({ label }: { label: string }) {
-  const glyph =
-    label === "Rows" ? "M5 19V9m4 10V5m5 14v-7m5 7V3" :
-    label === "Columns" ? "M5 5h14M5 12h14M5 19h14" :
-    label === "Missing" ? "M12 4v8m0 4v.01M5 20h14a1.5 1.5 0 0 0 1.3-2.25l-7-12a1.5 1.5 0 0 0-2.6 0l-7 12A1.5 1.5 0 0 0 5 20Z" :
-    label === "Quality" ? "m5 12 4 4L19 6" :
-    "M5 6h14v12H5zM8 10h3m-3 4h6";
-
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className="h-3.5 w-3.5 text-brand/80" aria-hidden>
-      <path
-        d={glyph}
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
   );
 }

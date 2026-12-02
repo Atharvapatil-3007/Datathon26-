@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import clsx from "clsx";
 import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -90,16 +90,21 @@ export default function MergerAnalysisPage() {
         title="Merger & partnership analysis"
         subtitle={
           dataset
-            ? `${dataset.original_filename} combined with another company — projected as a hypothetical scenario, not a forecast.`
+            ? `${dataset.original_filename} combined with a second company — modeled as a hypothetical scenario, not a forecast.`
             : "Combine two standalone datasets into a hypothetical scenario."
+        }
+        actions={
+          <Link to={`/datasets/${datasetId}/analysis`}>
+            <Button size="sm">Switch mode</Button>
+          </Link>
         }
       />
 
       {!result && !running && (
         <Card
-          eyebrow="Configuration"
+          eyebrow="Scenario setup"
           title="Configure the combination"
-          subtitle="Upload or pick the second company's dataset. It will run through the same validation + profiling pipeline before combining."
+          subtitle="Upload or select the partner company's dataset. It runs through the same validation and profiling pipeline."
         >
           <div className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -113,28 +118,29 @@ export default function MergerAnalysisPage() {
               />
             </div>
             <div>
-              <div className="label mb-2">Deal type</div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              <div className="label mb-2">Deal structure</div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {DEAL_TYPES.map((dt) => (
                   <button
                     key={dt.value}
+                    type="button"
                     onClick={() => setDealType(dt.value)}
                     className={clsx(
-                      "text-left rounded-lg border px-3.5 py-3 transition-colors",
+                      "text-left rounded-xl border px-4 py-3.5 transition-colors",
                       dealType === dt.value
-                        ? "border-brand-muted bg-brand-soft/60 shadow-insetTop"
-                        : "border-line bg-bg-soft/40 hover:border-brand-muted/40 hover:bg-bg-hover",
+                        ? "border-brand-muted bg-brand-soft shadow-insetTop"
+                        : "border-line bg-bg-soft hover:border-brand-muted/40 hover:bg-bg-hover",
                     )}
                   >
-                    <div className="text-sm font-medium text-ink">{dt.label}</div>
-                    <div className="text-[11px] text-ink-muted mt-0.5">
+                    <div className="text-sm font-semibold text-ink">{dt.label}</div>
+                    <div className="text-[11px] text-ink-muted mt-1">
                       {dt.hint}
                     </div>
                   </button>
                 ))}
               </div>
             </div>
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
               <Button
                 variant="primary"
                 onClick={run}
@@ -162,7 +168,7 @@ export default function MergerAnalysisPage() {
           </Card>
           <InfoBanner>
             Combined values are hypothetical scenarios, not forecasts. Every
-            derived metric is labeled with its provenance.
+            derived metric retains its provenance tag.
           </InfoBanner>
         </>
       )}
@@ -174,25 +180,24 @@ export default function MergerAnalysisPage() {
   );
 }
 
-/** Read-only summary of the primary dataset — it's already been ingested. */
 function YourCompanyCard({ dataset }: { dataset: DatasetSummary | null }) {
   return (
     <div>
       <div className="mb-2 flex items-baseline justify-between">
         <div className="label">Your Company Dataset</div>
-        <div className="text-[11px] text-good">Ready</div>
+        <div className="text-[11px] text-good font-mono">READY</div>
       </div>
-      <div className="rounded-lg border border-good/40 bg-good/5 px-4 py-3">
+      <div className="rounded-xl border border-good/40 bg-good-soft/45 px-4 py-3.5">
         <div className="flex items-center gap-2">
-          <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-good/20 text-good text-[10px]">
+          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-good/20 text-good text-[11px] font-semibold">
             ✓
           </span>
-          <div className="text-sm font-medium text-ink truncate">
+          <div className="text-sm font-semibold text-ink truncate">
             {dataset?.original_filename ?? "Loading…"}
           </div>
         </div>
         <div className="text-[11px] text-ink-muted mt-1.5">
-          Already validated and profiled through Phase 1 + Phase 2.
+          Validated and profiled through Phase 1 + Phase 2.
         </div>
       </div>
     </div>

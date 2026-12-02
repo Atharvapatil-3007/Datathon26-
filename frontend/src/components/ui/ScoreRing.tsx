@@ -1,11 +1,6 @@
 import clsx from "clsx";
 import { fmtDecimal } from "@/lib/format";
 
-/**
- * Radial score dial. Used for financial health and data quality overall
- * scores. Color band mirrors the grading buckets: A=green, B=blue, C=amber,
- * D=orange, F=red.
- */
 export function ScoreRing({
   score,
   outOf = 100,
@@ -24,8 +19,8 @@ export function ScoreRing({
   const clamped = Math.max(0, Math.min(outOf, score));
   const pct = clamped / outOf;
 
-  const dim = size === "sm" ? 96 : size === "lg" ? 176 : 144;
-  const stroke = size === "sm" ? 8 : 10;
+  const dim = size === "sm" ? 88 : size === "lg" ? 168 : 136;
+  const stroke = size === "sm" ? 7 : 10;
   const radius = (dim - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
   const dash = pct * circumference;
@@ -55,7 +50,7 @@ export function ScoreRing({
           cx={dim / 2}
           cy={dim / 2}
           r={radius}
-          stroke="#1e2a4a"
+          stroke="#2a2e35"
           strokeWidth={stroke}
           fill="none"
         />
@@ -69,18 +64,18 @@ export function ScoreRing({
           strokeLinecap="round"
           strokeDasharray={`${dash} ${circumference}`}
           transform={`rotate(-90 ${dim / 2} ${dim / 2})`}
-          style={{ transition: "stroke-dasharray 500ms ease" }}
+          style={{ transition: "stroke-dasharray 350ms ease" }}
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center leading-tight">
-        <div className={clsx("font-semibold text-ink tabular-nums", valueClass)}>
+        <div className={clsx("font-mono font-semibold text-ink tabular-nums", valueClass)}>
           {fmtDecimal(score, size === "sm" ? 0 : 1)}
         </div>
         {(grade || label) && (
           <div className="mt-0.5 text-[11px] text-ink-muted">
             {label ?? `/ ${outOf}`}
             {grade && (
-              <span className="ml-1 text-ink font-medium">· {grade}</span>
+              <span className="ml-1 text-ink font-semibold">· {grade}</span>
             )}
           </div>
         )}
@@ -90,11 +85,11 @@ export function ScoreRing({
 }
 
 export function scoreColor(score: number): string {
-  if (score >= 90) return "#4ade80";
-  if (score >= 80) return "#38bdf8";
-  if (score >= 70) return "#facc15";
-  if (score >= 60) return "#f59e0b";
-  return "#f87171";
+  if (score >= 90) return "#22c55e";
+  if (score >= 80) return "#14b8a6";
+  if (score >= 70) return "#eab308";
+  if (score >= 60) return "#d97706";
+  return "#ef4444";
 }
 
 export function scoreLabel(score: number): string {
