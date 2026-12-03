@@ -15,8 +15,23 @@ from app.analysis.self_analyzer import run_self_analysis
 from app.analysis.types import AnalysisMode, AnalysisResult
 
 
-def run_self(dataset_id: str, display_name: Optional[str] = None) -> AnalysisResult:
-    return run_self_analysis(dataset_id, display_name=display_name)
+def run_self(
+    dataset_id: str,
+    display_name: Optional[str] = None,
+    *,
+    business_domain: Optional[str] = None,
+    business_subcategory: Optional[str] = None,
+    mapping_overrides: Optional[dict] = None,
+    investment_params: Optional[dict] = None,
+) -> AnalysisResult:
+    return run_self_analysis(
+        dataset_id,
+        display_name=display_name,
+        business_domain=business_domain,
+        business_subcategory=business_subcategory,
+        mapping_overrides=mapping_overrides,
+        investment_params=investment_params,
+    )
 
 
 def run_merger(

@@ -199,6 +199,9 @@ class IngestionManager:
             # 6. Dataset-level validation
             validate_dataset(dataset)
 
+            # 6b. Business domain tagging & auto-detection
+            self._attach_domain_metadata(dataset, filename=filename, options=options)
+
             # 7. Persist metadata + mark validated
             self.supabase.update_dataset_metadata(
                 dataset, status=DatasetStatus.VALIDATED
@@ -269,6 +272,8 @@ class IngestionManager:
         table_name: Optional[str] = None,
         row_limit: Optional[int] = None,
         user_id: Optional[str] = None,
+        business_domain: Optional[str] = None,
+        business_subcategory: Optional[str] = None,
     ) -> tuple[IngestionResult, DatasetStatus]:
         """Pull data from an external SQL database via SQLAlchemy.
 
@@ -320,6 +325,14 @@ class IngestionManager:
             )
             loader.get_metadata(dataset)
             validate_dataset(dataset)
+            self._attach_domain_metadata(
+                dataset,
+                filename=display_name,
+                options={
+                    "business_domain": business_domain,
+                    "business_subcategory": business_subcategory,
+                },
+            )
             self.supabase.update_dataset_metadata(dataset, status=DatasetStatus.VALIDATED)
             final_status = DatasetStatus.VALIDATED
             profile_payload = self._run_profiling(dataset)
@@ -464,6 +477,46 @@ class IngestionManager:
     # ======================================================================
     # Internals
     # ======================================================================
+    def _attach_domain_metadata(
+        self,
+        dataset: DatasetObject,
+        *,
+        filename: Optional[str] = None,
+        options: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Attach user-selected or auto-detected business domain metadata."""
+        try:
+            from app.analysis.column_mapper import map_columns_for_domain
+            from app.analysis.domain_detector import detect_business_domain
+            from app.analysis.domain_registry import normalize_domain_id
+
+            opts = options or {}
+            sample_vals = {}
+            if dataset.data is not None and not dataset.data.empty:
+                for col in dataset.data.columns:
+                    sample_vals[str(col)] = dataset.data[col].dropna().head(5).tolist()
+
+            detection = detect_business_domain(
+                dataset.column_names,
+                filename=filename,
+                sample_values=sample_vals,
+            )
+            selected_raw = opts.get("business_domain")
+            selected_norm = normalize_domain_id(selected_raw)
+            effective_domain = selected_norm or detection.suggested_domain
+            subcategory = opts.get("business_subcategory")
+
+            mapping = map_columns_for_domain(effective_domain, df=dataset.data)
+
+            dataset.metadata["detected_domain"] = detection.to_dict()
+            dataset.metadata["business_domain"] = effective_domain.value
+            dataset.metadata["domain_source"] = "user_selected" if selected_norm else "auto_detected"
+            if subcategory:
+                dataset.metadata["business_subcategory"] = subcategory
+            dataset.metadata["suggested_column_mapping"] = mapping.to_dict()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("domain_metadata_attach_failed", error=str(exc))
+
     def _safe_mark_failed(self, dataset: DatasetObject, errors: list[str]) -> None:
         try:
             # Persist as much metadata as we have; status='failed'

@@ -130,6 +130,8 @@ class ChatContext:
     secondary: Optional[EntityContext] = None
     market: Optional[EntityContext] = None
     analysis_result: Optional[AnalysisResult] = None      # cached full Phase 3 output
+    business_domain: Optional[str] = None
+    domain_analysis: Optional[Dict[str, Any]] = None
     warnings: List[str] = field(default_factory=list)
 
 
@@ -145,6 +147,7 @@ def build_context(
     primary_display_name: Optional[str] = None,
     secondary_display_name: Optional[str] = None,
     market_display_name: Optional[str] = None,
+    business_domain: Optional[str] = None,
     force_refresh: bool = False,
 ) -> ChatContext:
     """Return a ``ChatContext`` for the requested (mode, dataset) combination.
@@ -152,7 +155,7 @@ def build_context(
     Uses an in-process cache. Set ``force_refresh=True`` to bust it.
     """
     mode = _normalise_mode(analysis_mode)
-    key = _cache_key(mode, dataset_id, secondary_dataset_id, market_dataset_id)
+    key = _cache_key(mode, dataset_id, secondary_dataset_id, market_dataset_id, business_domain)
     if not force_refresh:
         cached = _cache.get(key)
         if cached:
@@ -165,6 +168,7 @@ def build_context(
         primary=dataset_id,
         secondary=secondary_dataset_id,
         market=market_dataset_id,
+        business_domain=business_domain,
     )
 
     primary_entity = _build_entity_context(dataset_id, primary_display_name)
@@ -222,10 +226,36 @@ def build_context(
             analysis_result = run_self_analysis(
                 dataset_id,
                 display_name=primary_display_name or primary_entity.display_name,
+                business_domain=business_domain,
             )
         except Exception as exc:  # noqa: BLE001
             log.warning("chatbot_self_analysis_failed_soft", error=str(exc))
             warnings.append(f"Self analysis could not be assembled: {exc}")
+
+    meta = primary_entity.row.get("metadata") or {}
+    eff_domain = business_domain or meta.get("business_domain")
+    domain_analysis = analysis_result.domain_analysis if analysis_result else None
+    if not domain_analysis and primary_entity.profile:
+        try:
+            from app.analysis.domain_detector import detect_business_domain
+            from app.analysis.domain_registry import normalize_domain_id
+            from app.analysis.domains.factory import get_domain_analyzer
+
+            d_norm = normalize_domain_id(eff_domain)
+            if d_norm is None:
+                cols = [c.get("name") for c in (primary_entity.profile.get("column_profiles") or []) if isinstance(c, dict) and c.get("name")]
+                d_norm = detect_business_domain(cols, filename=primary_entity.display_name).suggested_domain
+            eff_domain = d_norm.value
+            domain_analysis = get_domain_analyzer(d_norm).analyze(
+                profile=primary_entity.profile,
+                df=primary_entity.df,
+                subcategory=meta.get("business_subcategory"),
+                mapping_overrides=meta.get("column_mapping"),
+            ).to_dict()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("chatbot_domain_analysis_soft_fail", error=str(exc))
+    if domain_analysis and not eff_domain:
+        eff_domain = domain_analysis.get("domain")
 
     ctx = ChatContext(
         analysis_mode=mode,
@@ -233,6 +263,8 @@ def build_context(
         secondary=secondary_entity,
         market=market_entity,
         analysis_result=analysis_result,
+        business_domain=eff_domain,
+        domain_analysis=domain_analysis,
         warnings=warnings,
     )
     _cache.set(key, ctx)
@@ -297,8 +329,9 @@ def _cache_key(
     primary: str,
     secondary: Optional[str],
     market: Optional[str],
+    business_domain: Optional[str] = None,
 ) -> str:
-    return f"{mode.value}|{primary}|{secondary or ''}|{market or ''}"
+    return f"{mode.value}|{primary}|{secondary or ''}|{market or ''}|{business_domain or ''}"
 
 
 def _normalise_mode(value: Optional[str]) -> AnalysisMode:

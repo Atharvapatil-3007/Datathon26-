@@ -9,15 +9,19 @@ import type {
   AnalysisOptionsResponse,
   AnalysisResult,
   ApiErrorPayload,
+  BusinessDomainDescriptor,
   ChatQueryPayload,
   ChatResponse,
   ChatSessionResponse,
   ChatSuggestionsPayload,
   ChatSuggestionsResponse,
+  ColumnMappingResult,
   DatasetSummary,
   HealthResponse,
   IngestionResponse,
+  InvestmentEvaluation,
   ProfileResponse,
+  ScenarioOutcome,
 } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -108,6 +112,8 @@ export const api = {
       delimiter?: string;
       encoding?: string;
       member?: string;
+      businessDomain?: string;
+      businessSubcategory?: string;
     } = {},
     signal?: AbortSignal,
   ): Promise<IngestionResponse> {
@@ -118,6 +124,8 @@ export const api = {
     if (options.delimiter) form.append("delimiter", options.delimiter);
     if (options.encoding) form.append("encoding", options.encoding);
     if (options.member) form.append("member", options.member);
+    if (options.businessDomain) form.append("business_domain", options.businessDomain);
+    if (options.businessSubcategory) form.append("business_subcategory", options.businessSubcategory);
 
     return request<IngestionResponse>(
       "/api/v1/ingestion/upload",
@@ -186,13 +194,127 @@ export const api = {
     datasetId: string,
     displayName?: string,
     signal?: AbortSignal,
+    options?: {
+      business_domain?: string;
+      business_subcategory?: string;
+      mapping_overrides?: Record<string, string | null>;
+      investment_params?: Record<string, unknown>;
+    },
   ): Promise<AnalysisResult> {
     return request<AnalysisResult>(
       "/api/v1/analysis/self",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dataset_id: datasetId, display_name: displayName }),
+        body: JSON.stringify({
+          dataset_id: datasetId,
+          display_name: displayName,
+          ...(options ?? {}),
+        }),
+      },
+      signal,
+    );
+  },
+
+  getDomains(signal?: AbortSignal): Promise<{ domains: BusinessDomainDescriptor[] }> {
+    return request<{ domains: BusinessDomainDescriptor[] }>(
+      "/api/v1/analysis/domains",
+      { method: "GET" },
+      signal,
+    );
+  },
+
+  updateDatasetDomain(
+    datasetId: string,
+    business_domain: string,
+    business_subcategory?: string,
+    signal?: AbortSignal,
+  ): Promise<{ dataset_id: string; business_domain: string; business_subcategory?: string | null; mapping: ColumnMappingResult }> {
+    return request(
+      `/api/v1/datasets/${encodeURIComponent(datasetId)}/domain`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ business_domain, business_subcategory }),
+      },
+      signal,
+    );
+  },
+
+  getDatasetMapping(
+    datasetId: string,
+    businessDomain?: string,
+    signal?: AbortSignal,
+  ): Promise<{ dataset_id: string; business_domain: string; available_fields: Array<{ field_id: string; display_name: string; data_type: string; required: boolean }>; mapping: ColumnMappingResult }> {
+    const qs = businessDomain ? `?business_domain=${encodeURIComponent(businessDomain)}` : "";
+    return request(
+      `/api/v1/datasets/${encodeURIComponent(datasetId)}/mapping${qs}`,
+      { method: "GET" },
+      signal,
+    );
+  },
+
+  updateDatasetMapping(
+    datasetId: string,
+    overrides: Record<string, string | null>,
+    business_domain?: string,
+    signal?: AbortSignal,
+  ): Promise<{ dataset_id: string; business_domain: string; mapping: ColumnMappingResult }> {
+    return request(
+      `/api/v1/datasets/${encodeURIComponent(datasetId)}/mapping`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ overrides, business_domain }),
+      },
+      signal,
+    );
+  },
+
+  runScenario(
+    payload: {
+      dataset_id: string;
+      business_domain?: string;
+      scenario_name?: string;
+      construction_cost_change_pct?: number;
+      selling_price_change_pct?: number;
+      sales_velocity_change_pct?: number;
+      interest_rate_delta_pct?: number;
+      delay_months?: number;
+      additional_land_cost?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<ScenarioOutcome> {
+    return request<ScenarioOutcome>(
+      "/api/v1/analysis/scenario",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+      signal,
+    );
+  },
+
+  evaluateInvestment(
+    payload: {
+      dataset_id: string;
+      business_domain?: string;
+      proposed_investment?: number;
+      proposed_land_cost?: number;
+      proposed_construction_cost?: number;
+      expected_selling_revenue?: number;
+      discount_rate_pct?: number;
+      cash_flow_schedule?: number[];
+    },
+    signal?: AbortSignal,
+  ): Promise<InvestmentEvaluation> {
+    return request<InvestmentEvaluation>(
+      "/api/v1/analysis/investment",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
       },
       signal,
     );

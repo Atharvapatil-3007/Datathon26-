@@ -62,7 +62,47 @@ def paraphrase(
     # deterministic answer. Anything else is treated as a failure and the
     # deterministic answer wins.
     try:
-        rewritten: Optional[str] = None  # e.g. openai.ChatCompletion.create(...)
+        rewritten: Optional[str] = None
+        openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+        if openai_key:
+            import httpx
+
+            model = os.getenv("CHATBOT_LLM_MODEL", "gpt-4o-mini")
+            base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+            evidence_lines = "\n".join(
+                f"- {e.label}: {e.display_value or e.value} [{e.status.value.upper()}]"
+                for e in evidence
+            )
+            resp = httpx.post(
+                f"{base_url}/chat/completions",
+                headers={"Authorization": f"Bearer {openai_key}"},
+                json={
+                    "model": model,
+                    "temperature": 0.1,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": (
+                                "You are FinSight's industry financial analyst. Rewrite the verified "
+                                "analysis clearly while keeping EVERY numeric figure and status label "
+                                "(REPORTED/CALCULATED/ESTIMATED/SCENARIO/UNAVAILABLE) exact."
+                            ),
+                        },
+                        {
+                            "role": "user",
+                            "content": f"Intent: {intent_label}\n\nVerified Analysis:\n{deterministic_answer}\n\nEvidence:\n{evidence_lines}",
+                        },
+                    ],
+                },
+                timeout=15.0,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                rewritten = (
+                    data.get("choices", [{}])[0]
+                    .get("message", {})
+                    .get("content")
+                )
     except Exception as exc:  # noqa: BLE001
         log.warning("chatbot_llm_paraphrase_failed", error=str(exc))
         rewritten = None

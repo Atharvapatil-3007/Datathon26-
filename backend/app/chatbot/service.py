@@ -86,6 +86,7 @@ class ChatbotService:
         analysis_mode: Optional[str],
         secondary_dataset_id: Optional[str] = None,
         market_dataset_id: Optional[str] = None,
+        business_domain: Optional[str] = None,
         last_intent: Optional[str] = None,
         limit: int = 6,
     ) -> List[str]:
@@ -95,6 +96,7 @@ class ChatbotService:
                 dataset_id=dataset_id,
                 secondary_dataset_id=secondary_dataset_id,
                 market_dataset_id=market_dataset_id,
+                business_domain=business_domain,
             )
         except DatasetNotFoundError:
             return []
@@ -120,6 +122,7 @@ class ChatbotService:
         primary_display_name: Optional[str] = None,
         secondary_display_name: Optional[str] = None,
         market_display_name: Optional[str] = None,
+        business_domain: Optional[str] = None,
     ) -> ChatResponse:
         started = time.perf_counter()
 
@@ -199,6 +202,7 @@ class ChatbotService:
                 primary_display_name=primary_display_name,
                 secondary_display_name=secondary_display_name,
                 market_display_name=market_display_name,
+                business_domain=business_domain,
             )
         except DatasetNotFoundError as exc:
             msg = store.append_assistant(
@@ -353,7 +357,13 @@ class ChatbotService:
             classification=bundle.classification,
             confidence=bundle.confidence,
             bundle=bundle,
-            context=_context_info(session, ctx.primary.display_name, secondary_display_name, market_display_name),
+            context=_context_info(
+                session,
+                ctx.primary.display_name,
+                secondary_display_name,
+                market_display_name,
+                business_domain=ctx.business_domain,
+            ),
             suggestions=followups,
             used_context=classified.used_context,
             warnings=bundle.warnings,
@@ -368,6 +378,7 @@ def _context_info(
     primary_name: Optional[str],
     secondary_name: Optional[str],
     market_name: Optional[str],
+    business_domain: Optional[str] = None,
 ) -> ChatContextInfo:
     return ChatContextInfo(
         dataset_id=session.dataset_id,
@@ -377,6 +388,7 @@ def _context_info(
         secondary_dataset_name=secondary_name,
         market_dataset_id=session.market_dataset_id,
         market_dataset_name=market_name,
+        business_domain=business_domain,
     )
 
 

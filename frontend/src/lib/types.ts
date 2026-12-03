@@ -515,10 +515,154 @@ export interface AnalysisResult {
   summary_text: string;
   warnings: string[];
   confidence: AnalysisConfidence | null;
+  domain_analysis?: DomainAnalysisPayload | null;
   metadata: {
     version: string;
     generated_at: string;
   };
+}
+
+export interface SubcategoryInfo {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface CanonicalFieldInfo {
+  field_id: string;
+  display_name: string;
+  data_type: string;
+  required: boolean;
+  description: string;
+}
+
+export interface BusinessDomainDescriptor {
+  domain_id: string;
+  display_name: string;
+  description: string;
+  subcategories: SubcategoryInfo[];
+  required_fields: CanonicalFieldInfo[];
+  optional_fields: CanonicalFieldInfo[];
+  terminology: Record<string, string>;
+  kpi_names: string[];
+}
+
+export interface ColumnMappingItem {
+  source_column: string;
+  canonical_field: string | null;
+  display_name: string | null;
+  data_type: string;
+  confidence: number;
+  status: "mapped" | "ambiguous" | "unmapped" | "confirmed";
+  candidates: Array<{
+    canonical_field: string;
+    display_name: string;
+    confidence: number;
+    reason: string;
+  }>;
+  sample_values: Array<string | number | boolean | null>;
+  reason: string;
+}
+
+export interface ColumnMappingResult {
+  domain: string;
+  mappings: ColumnMappingItem[];
+  field_to_column: Record<string, string>;
+  ambiguous_columns: ColumnMappingItem[];
+  unmapped_columns: string[];
+  missing_required_fields: string[];
+  missing_optional_fields: string[];
+  needs_confirmation: boolean;
+}
+
+export interface MetricEvidenceItem {
+  metric_id: string;
+  metric_name: string;
+  value: number | null;
+  display_value: string;
+  unit: string;
+  formula: string;
+  source_columns: string[];
+  reporting_period: string | null;
+  status: MetricStatus;
+  status_label: string;
+  assumptions: string[];
+  data_limitations: string[];
+}
+
+export interface InvestmentEvaluation {
+  decision: string;
+  financial_justification: string;
+  supporting_metrics: Record<string, number | null>;
+  major_risks: string[];
+  required_investment: number | null;
+  expected_returns: Record<string, number | null>;
+  npv: number | null;
+  irr_pct: number | null;
+  npv_irr_assumptions: string[];
+  missing_information: string[];
+  conditions_to_change: string[];
+  capacity_assessment: Record<string, number | null>;
+  confidence: string;
+}
+
+export interface ScenarioOutcome {
+  scenario_name: string;
+  description: string;
+  status: "scenario";
+  disclaimer: string;
+  baseline: Record<string, number | null>;
+  projected: Record<string, number | null>;
+  deltas: Record<string, number | null>;
+  assumptions: string[];
+}
+
+export interface AnalystReportSection {
+  number: number;
+  key: string;
+  title: string;
+  summary: string;
+  bullets: string[];
+  supporting_metrics: string[];
+  status: string;
+}
+
+export interface DomainAnalysisPayload {
+  domain: string;
+  domain_display_name: string;
+  subcategory: string | null;
+  mapping: ColumnMappingResult;
+  reporting_period: string | null;
+  revenue_analysis: Record<string, unknown>;
+  cost_analysis: Record<string, unknown>;
+  profitability: Record<string, unknown> | null;
+  cash_flow_analysis: Record<string, unknown>;
+  project_performance: Array<Record<string, unknown>>;
+  industry_kpis: MetricEvidenceItem[];
+  risk_assessment: {
+    overall_risk_level: string;
+    risks: RiskItem[];
+  } | null;
+  investment_evaluation: InvestmentEvaluation | null;
+  scenarios: ScenarioOutcome[];
+  recommendations: Array<{
+    title: string;
+    action: string;
+    financial_reasoning: string;
+    priority: AnalysisPriority;
+    related_metrics: string[];
+  }>;
+  opportunities: string[];
+  strengths: string[];
+  weaknesses: string[];
+  analyst_report: {
+    domain: string;
+    domain_display_name: string;
+    subcategory: string | null;
+    sections: AnalystReportSection[];
+  } | null;
+  evidence: MetricEvidenceItem[];
+  warnings: string[];
 }
 
 export interface AnalysisOption {
@@ -655,6 +799,7 @@ export interface ChatQueryPayload {
   primary_display_name?: string | null;
   secondary_display_name?: string | null;
   market_display_name?: string | null;
+  business_domain?: string | null;
 }
 
 export interface ChatSessionResponse {
@@ -675,6 +820,7 @@ export interface ChatSuggestionsPayload {
   analysis_mode?: string | null;
   secondary_dataset_id?: string | null;
   market_dataset_id?: string | null;
+  business_domain?: string | null;
   last_intent?: string | null;
   limit?: number;
 }

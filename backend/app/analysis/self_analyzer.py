@@ -69,86 +69,164 @@ def run_self_analysis(
     *,
     display_name: Optional[str] = None,
     user_id: Optional[str] = None,
+    business_domain: Optional[str] = None,
+    business_subcategory: Optional[str] = None,
+    mapping_overrides: Optional[Dict[str, Optional[str]]] = None,
+    investment_params: Optional[Dict[str, Any]] = None,
 ) -> AnalysisResult:
     """Public entrypoint used by the API layer."""
+    from app.analysis.domain_detector import detect_business_domain
+    from app.analysis.domain_registry import BusinessDomain, normalize_domain_id
+    from app.analysis.domains.factory import get_domain_analyzer
+
     started = time.perf_counter()
 
     row, df = load_dataset_bundle(dataset_id, user_id=user_id)
     profile: Dict[str, Any] = row.get("profile") or {}
+    metadata: Dict[str, Any] = row.get("metadata") or {}
     filename = display_name or row.get("original_filename") or dataset_id
 
-    log.info("self_analysis_started", dataset_id=dataset_id, filename=filename)
+    # Resolve domain: explicit arg -> saved dataset metadata -> auto-detect
+    resolved_domain = (
+        normalize_domain_id(business_domain)
+        or normalize_domain_id(metadata.get("business_domain"))
+    )
+    if resolved_domain is None:
+        col_names = [
+            c.get("name")
+            for c in (profile.get("column_profiles") or [])
+            if isinstance(c, dict) and c.get("name")
+        ]
+        resolved_domain = detect_business_domain(col_names, filename=filename).suggested_domain
 
-    # 1. Extract base metrics.
+    resolved_sub = business_subcategory or metadata.get("business_subcategory")
+    resolved_overrides = mapping_overrides if mapping_overrides is not None else metadata.get("column_mapping")
+
+    log.info(
+        "self_analysis_started",
+        dataset_id=dataset_id,
+        filename=filename,
+        business_domain=resolved_domain.value,
+        subcategory=resolved_sub,
+    )
+
+    # 1. Run domain-specific analysis engine.
+    domain_analyzer = get_domain_analyzer(resolved_domain)
+    domain_result = domain_analyzer.analyze(
+        profile=profile,
+        df=df,
+        subcategory=resolved_sub,
+        mapping_overrides=resolved_overrides,
+        investment_params=investment_params,
+    )
+
+    # 2. Extract base metrics (existing generic pipeline for full compatibility).
     extraction = extract_metrics(profile, df=df)
-    if not extraction.metrics:
+    has_domain_values = bool(domain_result.extraction.values)
+    if not extraction.metrics and not has_domain_values:
         raise InsufficientDataError(
             "No recognized financial metrics were found in this dataset. "
             "Add columns like 'revenue', 'net profit', 'assets', etc.",
             details={"detected_shape": extraction.detected_shape},
         )
 
-    # 2. Compute ratios.
+    # Backfill LabeledMetrics from domain analyzer if generic extractor missed domain-only columns
+    metrics_list = list(extraction.metrics)
+    if not metrics_list and domain_result.labeled_metrics:
+        metrics_list = list(domain_result.labeled_metrics)
+
+    # 3. Compute ratios.
     ratios = compute_ratios(extraction.value_map)
 
-    # 3. Trends (needs the raw DataFrame + date column).
+    # 4. Trends (needs the raw DataFrame + date column).
     date_column = _find_date_column(profile)
     numerical_names = _numerical_column_names(profile)
     trends = analyze_trends(df, date_column, numerical_names) if df is not None else {}
-    _attach_trends_to_metrics(extraction.metrics, trends)
+    _attach_trends_to_metrics(metrics_list, trends)
 
-    # 4. Health score.
-    health = score_health(
+    # 5. Health score (prefer domain health score when specialized domain has rich dimensions).
+    generic_health = score_health(
         HealthInputs(
             value_map=extraction.value_map,
             ratios=ratios,
             trends=trends,
         )
     )
+    health = generic_health
+    if (
+        resolved_domain != BusinessDomain.GENERAL_BUSINESS
+        and domain_result.health_score is not None
+        and domain_result.health_score.dimensions
+    ):
+        health = domain_result.health_score
 
-    # 5. Insights.
-    bundle = generate_self_insights(extraction.metrics, ratios, trends, health)
+    # 6. Insights.
+    bundle = generate_self_insights(metrics_list, ratios, trends, health)
 
-    # 6. Assemble entity snapshot + result.
+    # 7. Merge domain-specific risks, strengths, weaknesses, opportunities, recommendations
+    risk_items: List[RiskItem] = []
+    seen_risk_titles = set()
+    if resolved_domain != BusinessDomain.GENERAL_BUSINESS and domain_result.risk_assessment:
+        for r in domain_result.risk_assessment.risks:
+            if r.title not in seen_risk_titles:
+                risk_items.append(r)
+                seen_risk_titles.add(r.title)
+    for r_text in bundle.risks:
+        if r_text not in seen_risk_titles:
+            risk_items.append(RiskItem(severity=Priority.MEDIUM, title=r_text, description=r_text))
+            seen_risk_titles.add(r_text)
+
+    recs = list(bundle.recommendations)
+    if resolved_domain != BusinessDomain.GENERAL_BUSINESS and domain_result.recommendations:
+        domain_recs = [r.to_insight() for r in domain_result.recommendations]
+        recs = domain_recs + recs
+
+    strengths = list(dict.fromkeys(domain_result.strengths + bundle.strengths))
+    weaknesses = list(dict.fromkeys(domain_result.weaknesses + bundle.weaknesses))
+    opportunities = list(dict.fromkeys(domain_result.opportunities + bundle.opportunities))
+
+    # 8. Assemble entity snapshot + result.
     entity = EntitySnapshot(
         entity_id=dataset_id,
         display_name=filename,
-        metrics=extraction.metrics + ratios,
-        period_start=extraction.period_start,
-        period_end=extraction.period_end,
+        metrics=metrics_list + ratios,
+        period_start=extraction.period_start or domain_result.extraction.period_start,
+        period_end=extraction.period_end or domain_result.extraction.period_end,
+        entity_type=resolved_domain.value,
         notes=extraction.warnings,
     )
 
-    # Convert plain-string risks from the insight bundle into typed RiskItems
-    # so they surface in the standard `risks` channel rather than warnings.
-    risk_items = [
-        RiskItem(severity=Priority.MEDIUM, title=r, description=r)
-        for r in bundle.risks
-    ]
+    summary = _summary_text(filename, extraction, ratios, health)
+    if resolved_domain != BusinessDomain.GENERAL_BUSINESS and domain_result.analyst_report:
+        summary = f"[{domain_result.domain_display_name}] {domain_result.analyst_report.sections[0].summary}"
+
+    all_warnings = list(dict.fromkeys(list(extraction.warnings) + list(domain_result.warnings)))
 
     result = AnalysisResult(
         mode=AnalysisMode.SELF_ANALYSIS,
         primary_entity=entity,
         financial_health=health,
-        metrics=extraction.metrics,
+        metrics=metrics_list,
         ratios=ratios,
         insights=bundle.insights,
-        recommendations=bundle.recommendations,
-        strengths=bundle.strengths,
-        weaknesses=bundle.weaknesses,
-        opportunities=bundle.opportunities,
+        recommendations=recs,
+        strengths=strengths,
+        weaknesses=weaknesses,
+        opportunities=opportunities,
         risks=risk_items,
-        summary_text=_summary_text(filename, extraction, ratios, health),
-        warnings=list(extraction.warnings),  # data-quality warnings only
+        summary_text=summary,
+        warnings=all_warnings,
         confidence=_build_confidence(extraction, df, trends),
+        domain_analysis=domain_result.to_dict(),
     )
 
     log.info(
         "self_analysis_completed",
         dataset_id=dataset_id,
-        metrics=len(extraction.metrics),
+        business_domain=resolved_domain.value,
+        metrics=len(metrics_list),
         ratios=len(ratios),
-        insights=len(bundle.insights) + len(bundle.recommendations),
+        insights=len(bundle.insights) + len(recs),
         health_score=health.overall_score,
         duration_ms=int((time.perf_counter() - started) * 1000),
     )

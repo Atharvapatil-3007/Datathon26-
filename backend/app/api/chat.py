@@ -47,6 +47,7 @@ class ChatQueryRequest(BaseModel):
     primary_display_name: Optional[str] = Field(default=None, max_length=200)
     secondary_display_name: Optional[str] = Field(default=None, max_length=200)
     market_display_name: Optional[str] = Field(default=None, max_length=200)
+    business_domain: Optional[str] = Field(default=None, description="Optional business domain override")
 
 
 class ChatSessionResponse(BaseModel):
@@ -63,6 +64,7 @@ class SuggestionsRequest(BaseModel):
     analysis_mode: Optional[str] = Field(default=None)
     secondary_dataset_id: Optional[str] = Field(default=None)
     market_dataset_id: Optional[str] = Field(default=None)
+    business_domain: Optional[str] = Field(default=None)
     last_intent: Optional[str] = Field(default=None)
     limit: int = Field(default=6, ge=1, le=12)
 
@@ -99,6 +101,7 @@ async def chat_query(payload: ChatQueryRequest) -> Dict[str, Any]:
         primary_display_name=payload.primary_display_name,
         secondary_display_name=payload.secondary_display_name,
         market_display_name=payload.market_display_name,
+        business_domain=payload.business_domain,
     )
     return response.to_dict()
 
@@ -147,6 +150,7 @@ async def chat_suggestions(payload: SuggestionsRequest) -> SuggestionsResponse:
         analysis_mode=payload.analysis_mode,
         secondary_dataset_id=payload.secondary_dataset_id,
         market_dataset_id=payload.market_dataset_id,
+        business_domain=payload.business_domain,
         last_intent=payload.last_intent,
         limit=payload.limit,
     )

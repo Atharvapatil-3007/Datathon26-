@@ -56,6 +56,51 @@ class SelfAnalysisRequest(BaseModel):
         description="User-friendly label for the entity (e.g. 'Our Company')",
         max_length=200,
     )
+    business_domain: Optional[str] = Field(
+        default=None,
+        description="Selected business domain (e.g. 'real_estate', 'retail', 'manufacturing')",
+    )
+    business_subcategory: Optional[str] = Field(
+        default=None,
+        description="Selected business subcategory (e.g. 'residential_builder')",
+    )
+    mapping_overrides: Optional[Dict[str, Optional[str]]] = Field(
+        default=None,
+        description="Optional column-mapping overrides {source_column: canonical_field}",
+    )
+    investment_params: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Optional proposed investment parameters for NPV/IRR/ROI evaluation",
+    )
+
+
+class DomainDetectRequest(BaseModel):
+    dataset_id: Optional[str] = None
+    column_names: Optional[List[str]] = None
+    filename: Optional[str] = None
+
+
+class ScenarioRequest(BaseModel):
+    dataset_id: str
+    business_domain: Optional[str] = None
+    scenario_name: str = "Custom What-If Scenario"
+    construction_cost_change_pct: float = 0.0
+    selling_price_change_pct: float = 0.0
+    sales_velocity_change_pct: float = 0.0
+    interest_rate_delta_pct: float = 0.0
+    delay_months: int = Field(default=0, ge=0, le=120)
+    additional_land_cost: float = Field(default=0.0, ge=0.0)
+
+
+class InvestmentEvaluationRequest(BaseModel):
+    dataset_id: str
+    business_domain: Optional[str] = None
+    proposed_investment: Optional[float] = None
+    proposed_land_cost: Optional[float] = None
+    proposed_construction_cost: Optional[float] = None
+    expected_selling_revenue: Optional[float] = None
+    discount_rate_pct: Optional[float] = None
+    cash_flow_schedule: Optional[List[float]] = None
 
 
 class MergerAnalysisRequest(BaseModel):
@@ -174,14 +219,190 @@ async def analyze_self(
         "analysis_self_requested",
         dataset_id=payload.dataset_id,
         display_name=payload.display_name,
+        business_domain=payload.business_domain,
     )
     result = await run_in_threadpool(
         run_self_analysis,
         payload.dataset_id,
         display_name=payload.display_name,
         user_id=user_id,
+        business_domain=payload.business_domain,
+        business_subcategory=payload.business_subcategory,
+        mapping_overrides=payload.mapping_overrides,
+        investment_params=payload.investment_params,
     )
     return result.to_dict()
+
+
+# ----------------------------------------------------------------------------
+# Domain catalog, detection, deep domain analysis, scenarios, investment
+# ----------------------------------------------------------------------------
+@router_analysis.get(
+    "/domains",
+    summary="List all supported business domains, subcategories, fields, and KPIs",
+)
+async def get_domains_catalog() -> Dict[str, Any]:
+    from app.analysis.domain_registry import list_domains
+
+    return {"domains": list_domains()}
+
+
+@router_analysis.post(
+    "/domains/detect",
+    summary="Auto-detect the likely business domain for a dataset or column list",
+)
+async def detect_domain_endpoint(
+    payload: DomainDetectRequest,
+    user_id: Optional[str] = Depends(get_optional_user_id),
+) -> Dict[str, Any]:
+    from app.analysis.dataset_loader import load_dataset_bundle
+    from app.analysis.domain_detector import detect_business_domain
+
+    cols = list(payload.column_names or [])
+    fname = payload.filename
+    samples: Dict[str, List[Any]] = {}
+    if payload.dataset_id:
+        row, df = await run_in_threadpool(load_dataset_bundle, payload.dataset_id, user_id=user_id)
+        fname = fname or row.get("original_filename")
+        profile = row.get("profile") or {}
+        if not cols:
+            cols = [
+                c.get("name")
+                for c in (profile.get("column_profiles") or [])
+                if isinstance(c, dict) and c.get("name")
+            ]
+        if df is not None and not df.empty:
+            for c in df.columns:
+                samples[str(c)] = df[c].dropna().head(5).tolist()
+    detection = detect_business_domain(cols, filename=fname, sample_values=samples)
+    return detection.to_dict()
+
+
+@router_analysis.post(
+    "/domain",
+    summary="Run full domain-specific financial intelligence analysis",
+)
+async def analyze_domain_endpoint(
+    payload: SelfAnalysisRequest,
+    user_id: Optional[str] = Depends(get_optional_user_id),
+) -> Dict[str, Any]:
+    from app.analysis.dataset_loader import load_dataset_bundle
+    from app.analysis.domain_detector import detect_business_domain
+    from app.analysis.domain_registry import normalize_domain_id
+    from app.analysis.domains.factory import get_domain_analyzer
+
+    row, df = await run_in_threadpool(load_dataset_bundle, payload.dataset_id, user_id=user_id)
+    profile = row.get("profile") or {}
+    meta = row.get("metadata") or {}
+    domain = normalize_domain_id(payload.business_domain) or normalize_domain_id(meta.get("business_domain"))
+    if domain is None:
+        cols = [c.get("name") for c in (profile.get("column_profiles") or []) if isinstance(c, dict) and c.get("name")]
+        domain = detect_business_domain(cols, filename=row.get("original_filename")).suggested_domain
+    sub = payload.business_subcategory or meta.get("business_subcategory")
+    overrides = payload.mapping_overrides if payload.mapping_overrides is not None else meta.get("column_mapping")
+
+    analyzer = get_domain_analyzer(domain)
+    res = await run_in_threadpool(
+        analyzer.analyze,
+        profile=profile,
+        df=df,
+        subcategory=sub,
+        mapping_overrides=overrides,
+        investment_params=payload.investment_params,
+    )
+    return res.to_dict()
+
+
+@router_analysis.post(
+    "/scenario",
+    summary="Run what-if financial stress test / scenario simulation",
+)
+async def run_scenario_endpoint(
+    payload: ScenarioRequest,
+    user_id: Optional[str] = Depends(get_optional_user_id),
+) -> Dict[str, Any]:
+    from app.analysis.dataset_loader import load_dataset_bundle
+    from app.analysis.domain_detector import detect_business_domain
+    from app.analysis.domain_registry import normalize_domain_id
+    from app.analysis.domains.factory import get_domain_analyzer
+    from app.analysis.scenario_engine import ScenarioParameters, run_scenario
+
+    row, df = await run_in_threadpool(load_dataset_bundle, payload.dataset_id, user_id=user_id)
+    profile = row.get("profile") or {}
+    meta = row.get("metadata") or {}
+    domain = normalize_domain_id(payload.business_domain) or normalize_domain_id(meta.get("business_domain"))
+    if domain is None:
+        cols = [c.get("name") for c in (profile.get("column_profiles") or []) if isinstance(c, dict) and c.get("name")]
+        domain = detect_business_domain(cols, filename=row.get("original_filename")).suggested_domain
+
+    domain_res = await run_in_threadpool(
+        get_domain_analyzer(domain).analyze,
+        profile=profile,
+        df=df,
+        subcategory=meta.get("business_subcategory"),
+        mapping_overrides=meta.get("column_mapping"),
+    )
+    prof = domain_res.profitability
+    derived = {
+        "net_profit": prof.net_profit if prof else None,
+        "total_expenses": prof.total_expenses if prof else None,
+        "investment_base": domain_res.extraction.values.get("equity") or (prof.total_expenses if prof else None),
+    }
+    outcome = run_scenario(
+        domain,
+        values=domain_res.extraction.values,
+        derived=derived,
+        params=ScenarioParameters(
+            name=payload.scenario_name,
+            construction_cost_change_pct=payload.construction_cost_change_pct,
+            selling_price_change_pct=payload.selling_price_change_pct,
+            sales_velocity_change_pct=payload.sales_velocity_change_pct,
+            interest_rate_delta_pct=payload.interest_rate_delta_pct,
+            delay_months=payload.delay_months,
+            additional_land_cost=payload.additional_land_cost,
+        ),
+    )
+    return outcome.to_dict()
+
+
+@router_analysis.post(
+    "/investment",
+    summary="Evaluate capital investment / expansion / land acquisition decision",
+)
+async def evaluate_investment_endpoint(
+    payload: InvestmentEvaluationRequest,
+    user_id: Optional[str] = Depends(get_optional_user_id),
+) -> Dict[str, Any]:
+    from app.analysis.dataset_loader import load_dataset_bundle
+    from app.analysis.domain_detector import detect_business_domain
+    from app.analysis.domain_registry import normalize_domain_id
+    from app.analysis.domains.factory import get_domain_analyzer
+
+    row, df = await run_in_threadpool(load_dataset_bundle, payload.dataset_id, user_id=user_id)
+    profile = row.get("profile") or {}
+    meta = row.get("metadata") or {}
+    domain = normalize_domain_id(payload.business_domain) or normalize_domain_id(meta.get("business_domain"))
+    if domain is None:
+        cols = [c.get("name") for c in (profile.get("column_profiles") or []) if isinstance(c, dict) and c.get("name")]
+        domain = detect_business_domain(cols, filename=row.get("original_filename")).suggested_domain
+
+    domain_res = await run_in_threadpool(
+        get_domain_analyzer(domain).analyze,
+        profile=profile,
+        df=df,
+        subcategory=meta.get("business_subcategory"),
+        mapping_overrides=meta.get("column_mapping"),
+        investment_params={
+            "proposed_investment": payload.proposed_investment,
+            "proposed_land_cost": payload.proposed_land_cost,
+            "proposed_construction_cost": payload.proposed_construction_cost,
+            "expected_selling_revenue": payload.expected_selling_revenue,
+            "discount_rate_pct": payload.discount_rate_pct,
+            "cash_flow_schedule": payload.cash_flow_schedule,
+        },
+    )
+    assert domain_res.investment_evaluation is not None
+    return domain_res.investment_evaluation.to_dict()
 
 
 # ----------------------------------------------------------------------------

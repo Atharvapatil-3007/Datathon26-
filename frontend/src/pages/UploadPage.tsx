@@ -10,7 +10,7 @@ import { BRAND } from "@/config/brand";
 import { api, ApiError } from "@/lib/api";
 import { fmtBytes } from "@/lib/format";
 import { rememberDataset } from "@/lib/assistantContext";
-import type { HealthResponse } from "@/lib/types";
+import type { BusinessDomainDescriptor, HealthResponse } from "@/lib/types";
 
 const ACCEPTED_LABELS = [
   "CSV",
@@ -61,9 +61,17 @@ export default function UploadPage() {
   const [delimiter, setDelimiter] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
 
+  const [domains, setDomains] = useState<BusinessDomainDescriptor[]>([]);
+  const [businessDomain, setBusinessDomain] = useState<string>("real_estate");
+  const [businessSubcategory, setBusinessSubcategory] = useState<string>("");
+
   useEffect(() => {
     const ctrl = new AbortController();
     api.health(ctrl.signal).then(setHealth).catch(() => setHealth(null));
+    api
+      .getDomains(ctrl.signal)
+      .then((res) => setDomains(res.domains))
+      .catch(() => setDomains([]));
     return () => ctrl.abort();
   }, []);
 
@@ -105,6 +113,8 @@ export default function UploadPage() {
         sheetName: sheetName || undefined,
         tableName: tableName || undefined,
         delimiter: delimiter || undefined,
+        businessDomain: businessDomain || undefined,
+        businessSubcategory: businessSubcategory || undefined,
       });
       setStage(STAGES.length - 1);
       rememberDataset(result.dataset_id, result.filename);
@@ -169,6 +179,74 @@ export default function UploadPage() {
                 accept={ACCEPTED_EXTS.join(",")}
                 onChange={onInputChange}
               />
+
+              {/* Business Domain & Subcategory Selection */}
+              <div className="mt-5 rounded-xl border border-line bg-bg-soft/60 p-4 space-y-3">
+                <div>
+                  <div className="eyebrow">Step 2 · Industry context</div>
+                  <div className="text-sm font-medium text-ink mt-0.5">
+                    Select your business domain before analysis
+                  </div>
+                  <p className="text-xs text-ink-muted mt-0.5">
+                    FinSight applies industry-specific KPIs, cost structures, risk rules, and investment models tailored to your sector.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="flex flex-col gap-1.5">
+                    <span className="label">Business Domain</span>
+                    <select
+                      value={businessDomain}
+                      onChange={(e) => {
+                        setBusinessDomain(e.target.value);
+                        setBusinessSubcategory("");
+                      }}
+                      className="input"
+                    >
+                      <option value="">Auto-detect from columns</option>
+                      {(domains.length > 0
+                        ? domains
+                        : [
+                            { domain_id: "real_estate", display_name: "Real Estate / Builder / Construction", subcategories: [] },
+                            { domain_id: "retail", display_name: "Retail Business", subcategories: [] },
+                            { domain_id: "manufacturing", display_name: "Manufacturing", subcategories: [] },
+                            { domain_id: "it_services", display_name: "IT / Software Services", subcategories: [] },
+                            { domain_id: "healthcare", display_name: "Healthcare", subcategories: [] },
+                            { domain_id: "hospitality", display_name: "Hospitality / Hotels", subcategories: [] },
+                            { domain_id: "trading", display_name: "Trading / Wholesale", subcategories: [] },
+                            { domain_id: "general_business", display_name: "General Business / Other", subcategories: [] },
+                          ]
+                      ).map((d) => (
+                        <option key={d.domain_id} value={d.domain_id}>
+                          {d.display_name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {(() => {
+                    const active = domains.find((d) => d.domain_id === businessDomain);
+                    const subs = active?.subcategories ?? [];
+                    return (
+                      <label className="flex flex-col gap-1.5">
+                        <span className="label">Business Subcategory (optional)</span>
+                        <select
+                          value={businessSubcategory}
+                          onChange={(e) => setBusinessSubcategory(e.target.value)}
+                          disabled={subs.length === 0}
+                          className="input"
+                        >
+                          <option value="">{subs.length > 0 ? "Select subcategory…" : "All / General"}</option>
+                          {subs.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })()}
+                </div>
+              </div>
 
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
                 <button

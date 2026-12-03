@@ -235,6 +235,30 @@ class SupabaseService:
                 f"Failed to persist metadata for dataset {dataset_object.dataset_id}: {exc}"
             ) from exc
 
+    def update_dataset_metadata_fields(
+        self,
+        dataset_id: str,
+        metadata_patch: Dict[str, Any],
+        *,
+        user_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Merge ``metadata_patch`` into ``datasets.metadata`` JSONB."""
+        row = self.get_dataset(dataset_id, user_id=user_id)
+        existing_meta = dict(row.get("metadata") or {})
+        existing_meta.update(metadata_patch)
+        patch = {
+            "metadata": existing_meta,
+            "updated_at": _now_iso(),
+        }
+        try:
+            self._backend.update_dataset(dataset_id, patch)
+        except Exception as exc:  # noqa: BLE001
+            raise DatabaseConnectionError(
+                f"Failed to update metadata for dataset {dataset_id}: {exc}"
+            ) from exc
+        row["metadata"] = existing_meta
+        return row
+
     def get_dataset(
         self, dataset_id: str, *, user_id: Optional[str] = None
     ) -> Dict[str, Any]:

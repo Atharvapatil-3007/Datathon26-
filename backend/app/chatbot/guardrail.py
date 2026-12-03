@@ -84,7 +84,7 @@ _FINANCE_KEYWORDS: Tuple[str, ...] = (
     "trend", "trends", "growth", "yoy", "year over year", "year-over-year",
     "quarter over quarter", "qoq", "period over period", "declining",
     "improving", "increasing", "decreasing",
-    # analysis modes
+    # analysis modes & business decision support
     "analysis", "analyze", "analyse", "health", "score", "grade",
     "strengths", "weaknesses", "opportunities", "risks", "swot",
     "recommendation", "recommendations", "recommend",
@@ -93,6 +93,19 @@ _FINANCE_KEYWORDS: Tuple[str, ...] = (
     "competitor", "competition", "benchmark", "benchmarks", "benchmarking",
     "peer", "peers", "market", "industry", "gap", "gaps",
     "position", "positioning", "target", "targets", "roadmap",
+    "invest", "investment", "expand", "expansion", "funding",
+    "what if", "what happens", "scenario", "break even", "break-even",
+    "npv", "irr", "report",
+    # domain-specific business vocabulary
+    "project", "projects", "construction", "land", "builder", "property",
+    "unit", "units", "sqft", "sq ft", "contractor", "booking", "bookings",
+    "realization", "overrun", "overruns", "underperforming", "unsold",
+    "store", "stores", "sku", "stock age", "cac",
+    "production", "manufacturing", "raw material", "scrap", "wastage", "capacity",
+    "mrr", "arr", "recurring", "churn", "retention", "utilization",
+    "patient", "patients", "bed occupancy", "department", "treatment",
+    "occupancy", "adr", "revpar", "guest", "guests",
+    "supplier", "suppliers", "debtor", "creditor", "wholesale",
     # dataset understanding
     "dataset", "data", "column", "columns", "row", "rows", "record",
     "records", "profile", "profiling", "quality", "missing", "duplicate",

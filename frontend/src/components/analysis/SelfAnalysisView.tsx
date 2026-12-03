@@ -36,6 +36,7 @@ import {
   formatMetricValue,
 } from "./_shared";
 import { fmtCompactCurrency } from "@/lib/format";
+import { DomainIntelligenceSection } from "./DomainIntelligenceSection";
 import type { AnalysisResult, LabeledMetric } from "@/lib/types";
 
 const KPI_ORDER = [
@@ -59,7 +60,13 @@ const KPI_ORDER = [
 const TREND_CANDIDATES = ["revenue", "net_profit", "ebitda", "operating_profit", "cash"];
 const MARGIN_SERIES_IDS = ["gross_margin", "operating_margin", "net_margin", "roe", "roa"];
 
-export function SelfAnalysisView({ result }: { result: AnalysisResult }) {
+export function SelfAnalysisView({
+  result,
+  datasetId,
+}: {
+  result: AnalysisResult;
+  datasetId?: string;
+}) {
   const rankedMetrics = useMemo(
     () => [...result.metrics].sort((a, b) => rank(a.metric_id) - rank(b.metric_id)),
     [result.metrics],
@@ -607,6 +614,13 @@ export function SelfAnalysisView({ result }: { result: AnalysisResult }) {
         insights={result.insights}
         recommendations={result.recommendations}
       />
+
+      {result.domain_analysis && (
+        <DomainIntelligenceSection
+          datasetId={datasetId ?? result.primary_entity?.entity_id}
+          domainData={result.domain_analysis}
+        />
+      )}
 
       {result.confidence && (
         <ConfidenceFooter

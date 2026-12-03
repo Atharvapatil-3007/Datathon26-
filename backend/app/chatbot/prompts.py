@@ -95,7 +95,10 @@ COMPETITOR_DISCLAIMER = (
 INVESTMENT_ADVICE_TERMS = (
     "should i buy",
     "should i sell",
-    "should i invest",
+    "should i invest in stock",
+    "should i invest in shares",
+    "should i invest in crypto",
+    "should i invest in bitcoin",
     "guaranteed return",
     "guaranteed returns",
     "stock recommendation",

@@ -72,6 +72,14 @@ class ChatIntent(str, Enum):
     GAP_ANALYSIS = "gap_analysis"
     ROADMAP = "roadmap"
 
+    # ---- Domain-specific intelligence & decision support -------------------
+    INVESTMENT_DECISION = "investment_decision"
+    SCENARIO_ANALYSIS = "scenario_analysis"
+    PROJECT_PERFORMANCE = "project_performance"
+    COST_ANALYSIS = "cost_analysis"
+    CASH_FLOW_ANALYSIS = "cash_flow_analysis"
+    DOMAIN_REPORT = "domain_report"
+
     # ---- Meta --------------------------------------------------------------
     GREETING = "greeting"
     HELP = "help"
@@ -319,6 +327,7 @@ class ChatContextInfo:
     secondary_dataset_name: Optional[str] = None
     market_dataset_id: Optional[str] = None
     market_dataset_name: Optional[str] = None
+    business_domain: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -329,6 +338,7 @@ class ChatContextInfo:
             "secondary_dataset_name": self.secondary_dataset_name,
             "market_dataset_id": self.market_dataset_id,
             "market_dataset_name": self.market_dataset_name,
+            "business_domain": self.business_domain,
         }
 
 

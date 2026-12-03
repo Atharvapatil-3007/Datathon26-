@@ -17,6 +17,7 @@ export interface ChatPanelProps {
     | "self_analysis"
     | "merger_partnership_analysis"
     | "competitor_market_benchmark";
+  businessDomain?: string | null;
   secondaryDatasetId?: string | null;
   secondaryDatasetName?: string | null;
   marketDatasetId?: string | null;
@@ -73,6 +74,7 @@ export function ChatPanel({
   datasetId,
   datasetName,
   analysisMode = "self_analysis",
+  businessDomain = null,
   secondaryDatasetId = null,
   secondaryDatasetName = null,
   marketDatasetId = null,
@@ -132,6 +134,7 @@ export function ChatPanel({
           analysis_mode: analysisMode,
           secondary_dataset_id: secondaryDatasetId ?? null,
           market_dataset_id: marketDatasetId ?? null,
+          business_domain: businessDomain ?? null,
           last_intent: lastIntent ?? null,
           limit: 6,
         },
@@ -185,6 +188,7 @@ export function ChatPanel({
         primary_display_name: datasetName ?? null,
         secondary_display_name: secondaryDatasetName ?? null,
         market_display_name: marketDatasetName ?? null,
+        business_domain: businessDomain ?? null,
       });
 
       if (response.session_id && response.session_id !== sessionId) {

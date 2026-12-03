@@ -151,6 +151,12 @@ def answer(query: ClassifiedQuery, context: ChatContext) -> EvidenceBundle:
         ChatIntent.MARKET_BENCHMARK: _handle_market_benchmark,
         ChatIntent.GAP_ANALYSIS: _handle_gaps,
         ChatIntent.ROADMAP: _handle_roadmap,
+        ChatIntent.INVESTMENT_DECISION: _handle_investment_decision,
+        ChatIntent.SCENARIO_ANALYSIS: _handle_scenario_analysis,
+        ChatIntent.PROJECT_PERFORMANCE: _handle_project_performance,
+        ChatIntent.COST_ANALYSIS: _handle_cost_analysis,
+        ChatIntent.CASH_FLOW_ANALYSIS: _handle_cash_flow_analysis,
+        ChatIntent.DOMAIN_REPORT: _handle_domain_report,
         ChatIntent.UNSUPPORTED: _handle_unsupported,
         ChatIntent.UNRELATED: _handle_unsupported,
     }
@@ -1751,3 +1757,435 @@ def _find(metrics: Iterable[LabeledMetric], mid: MetricId) -> Optional[LabeledMe
         if m.metric_id == mid:
             return m
     return None
+
+
+# ---------------------------------------------------------------------------
+# Handlers — Domain-Specific Financial Intelligence & Decision Support
+# ---------------------------------------------------------------------------
+def _handle_investment_decision(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceBundle:
+    da = ctx.domain_analysis
+    if not da or not da.get("investment_evaluation"):
+        return _empty_bundle(
+            ChatIntent.INVESTMENT_DECISION,
+            "I couldn't evaluate investment capacity because no domain financial analysis is available.",
+        )
+
+    inv = da["investment_evaluation"]
+    prof = da.get("profitability") or {}
+    cf = da.get("cash_flow_analysis") or {}
+    cap = inv.get("capacity_assessment") or {}
+    sup = inv.get("supporting_metrics") or {}
+    exp = inv.get("expected_returns") or {}
+
+    decision = inv.get("decision", "POSTPONE INVESTMENT")
+    domain_name = da.get("domain_display_name", "Business")
+
+    # Structured A-G analyst response (Requirement 7)
+    lines: List[str] = [
+        f"A. RECOMMENDATION: {decision}",
+        "",
+        "B. CURRENT FINANCIAL POSITION:",
+        (
+            f"Net Profit: {sup['net_profit']:,.2f} ({sup.get('net_margin_pct', 0):.2f}% margin)"
+            if sup.get("net_profit") is not None and sup.get("net_margin_pct") is not None
+            else f"Revenue: {sup.get('revenue'):,.2f} (net profitability partially unavailable)"
+            if sup.get("revenue") is not None
+            else "Core profitability figures are incomplete."
+        )
+        + (f"; Debt-to-Equity: {sup['debt_to_equity']:.2f}x" if sup.get("debt_to_equity") is not None else "")
+        + (f"; Operating Cash Flow: {sup['operating_cash_flow']:,.2f}" if sup.get("operating_cash_flow") is not None else ""),
+        "",
+        "C. INVESTMENT CAPACITY:",
+        (
+            f"Estimated internal capital capacity: {cap['estimated_internal_capacity']:,.2f} "
+            f"(Cash on hand: {cap.get('cash_on_hand') if cap.get('cash_on_hand') is not None else 'Unavailable'})"
+            if cap.get("estimated_internal_capacity") is not None
+            else "Cash balance and operating cash flow are not reported, so internal capital capacity cannot be reliably quantified."
+        ),
+        "",
+        "D. EXPECTED PROJECT RETURNS:",
+        (
+            f"Expected ROI: {exp.get('expected_roi_pct'):.2f}%, Expected Net Profit: {exp.get('expected_net_profit'):,.2f}"
+            if exp.get("expected_roi_pct") is not None and exp.get("expected_net_profit") is not None
+            else (
+                f"Historical portfolio ROI is {prof.get('roi_pct'):.2f}%; proposed new-project capex & expected revenue were not supplied."
+                if prof.get("roi_pct") is not None
+                else "Expected returns for a new project cannot be computed until required investment and expected selling revenue are provided."
+            )
+        )
+        + (f"; NPV: {inv['npv']:,.2f}" if inv.get("npv") is not None else "")
+        + (f"; IRR: {inv['irr_pct']:.2f}%" if inv.get("irr_pct") is not None else ""),
+        "",
+        "E. RISKS:",
+        "; ".join(inv.get("major_risks") or ["No material risks flagged."]),
+        "",
+        "F. FINAL JUSTIFICATION:",
+        inv.get("financial_justification", ""),
+        "",
+        "G. MISSING DATA:",
+        "; ".join(inv.get("missing_information") or ["All core evaluation inputs were provided."]),
+    ]
+
+    evidence: List[ChatEvidence] = [
+        ChatEvidence(
+            label="Investment Recommendation",
+            display_value=decision,
+            source=f"investment_analyzer ({domain_name})",
+            status=AnswerClassification.CALCULATED,
+        )
+    ]
+    for k, val in list(sup.items())[:6]:
+        if isinstance(val, (int, float)):
+            evidence.append(
+                ChatEvidence(
+                    label=k.replace("_", " ").title(),
+                    value=float(val),
+                    display_value=f"{val:,.2f}" if "pct" not in k and "ratio" not in k else f"{val:.2f}%",
+                    source="investment_analyzer",
+                    status=AnswerClassification.CALCULATED,
+                )
+            )
+
+    conf = (
+        ConfidenceLevel.HIGH
+        if inv.get("confidence") == "high"
+        else (ConfidenceLevel.MEDIUM if inv.get("confidence") == "medium" else ConfidenceLevel.LOW)
+    )
+    return EvidenceBundle(
+        intent=ChatIntent.INVESTMENT_DECISION,
+        classification=AnswerClassification.CALCULATED,
+        confidence=conf,
+        headline="\n".join(lines),
+        evidence=evidence,
+        notes=list(inv.get("conditions_to_change") or []),
+    )
+
+
+def _handle_scenario_analysis(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceBundle:
+    import re
+    from app.analysis.domain_registry import normalize_domain_id, BusinessDomain
+    from app.analysis.domains.factory import get_domain_analyzer
+    from app.analysis.scenario_engine import ScenarioParameters, run_scenario
+
+    da = ctx.domain_analysis
+    if not da:
+        return _empty_bundle(
+            ChatIntent.SCENARIO_ANALYSIS,
+            "Scenario simulation requires an active dataset analysis.",
+        )
+
+    text = query.normalized_text.lower()
+    pct_match = re.search(r"(\d+(?:\.\d+)?)\s*%", text)
+    pct_val = float(pct_match.group(1)) if pct_match else 10.0
+
+    constr_pct = 0.0
+    price_pct = 0.0
+    vel_pct = 0.0
+    int_delta = 0.0
+    delay_m = 0
+
+    if any(w in text for w in ("cost", "construction", "material", "expense")):
+        constr_pct = -pct_val if any(w in text for w in ("decrease", "drop", "fall", "reduce")) else pct_val
+    elif any(w in text for w in ("interest", "rate")):
+        int_delta = -pct_val if any(w in text for w in ("decrease", "drop", "cut")) else pct_val
+    elif any(w in text for w in ("velocity", "volume")):
+        vel_pct = -pct_val if any(w in text for w in ("decrease", "drop", "fall", "slow")) else pct_val
+    elif any(w in text for w in ("sales", "price", "revenue", "selling")):
+        price_pct = -pct_val if any(w in text for w in ("decrease", "drop", "fall", "decline", "reduce")) else pct_val
+    elif "delay" in text:
+        m_match = re.search(r"(\d+)\s*month", text)
+        delay_m = int(m_match.group(1)) if m_match else 6
+    else:
+        constr_pct = pct_val
+
+    domain_enum = normalize_domain_id(ctx.business_domain) or BusinessDomain.GENERAL_BUSINESS
+    meta = ctx.primary.row.get("metadata") or {}
+    fresh = get_domain_analyzer(domain_enum).analyze(
+        profile=ctx.primary.profile,
+        df=ctx.primary.df,
+        subcategory=meta.get("business_subcategory"),
+        mapping_overrides=meta.get("column_mapping"),
+    )
+    prof = fresh.profitability
+    derived = {
+        "net_profit": prof.net_profit if prof else None,
+        "total_expenses": prof.total_expenses if prof else None,
+        "investment_base": fresh.extraction.values.get("equity") or (prof.total_expenses if prof else None),
+    }
+    outcome = run_scenario(
+        domain_enum,
+        values=fresh.extraction.values,
+        derived=derived,
+        params=ScenarioParameters(
+            name=f"What-If: {query.original_text.strip()}",
+            construction_cost_change_pct=constr_pct,
+            selling_price_change_pct=price_pct,
+            sales_velocity_change_pct=vel_pct,
+            interest_rate_delta_pct=int_delta,
+            delay_months=delay_m,
+        ),
+    )
+
+    base = outcome.baseline
+    proj = outcome.projected
+    deltas = outcome.deltas
+
+    headline = (
+        f"SCENARIO RESULT (Hypothetical — not a guaranteed forecast):\n"
+        f"- Expected Revenue: {base.get('expected_revenue'):,.2f} → {proj.get('expected_revenue'):,.2f} "
+        f"(change: {deltas.get('expected_revenue'):+,.2f})\n"
+        f"- Total Expenditure: {base.get('total_expenditure'):,.2f} → {proj.get('total_expenditure'):,.2f} "
+        f"(change: {deltas.get('total_expenditure'):+,.2f})\n"
+        f"- Net Profit: {base.get('net_profit'):,.2f} → {proj.get('net_profit'):,.2f} "
+        f"(change: {deltas.get('net_profit'):+,.2f})"
+    )
+    if proj.get("profit_margin_pct") is not None and base.get("profit_margin_pct") is not None:
+        headline += (
+            f"\n- Profit Margin: {base['profit_margin_pct']:.2f}% → {proj['profit_margin_pct']:.2f}% "
+            f"({deltas.get('profit_margin_pct'):+.2f} pp)"
+        )
+    if proj.get("roi_pct") is not None and base.get("roi_pct") is not None:
+        headline += f"\n- ROI: {base['roi_pct']:.2f}% → {proj['roi_pct']:.2f}%"
+
+    evidence = [
+        ChatEvidence(
+            label=k.replace("_", " ").title(),
+            value=proj.get(k),
+            display_value=f"{proj[k]:,.2f}" if proj.get(k) is not None else "—",
+            source="scenario_engine",
+            status=AnswerClassification.SCENARIO,
+        )
+        for k in ("expected_revenue", "total_expenditure", "net_profit", "profit_margin_pct", "break_even_revenue", "roi_pct")
+        if proj.get(k) is not None
+    ]
+    return EvidenceBundle(
+        intent=ChatIntent.SCENARIO_ANALYSIS,
+        classification=AnswerClassification.SCENARIO,
+        confidence=ConfidenceLevel.MEDIUM,
+        headline=headline,
+        evidence=evidence,
+        notes=outcome.assumptions + [outcome.disclaimer],
+    )
+
+
+def _handle_project_performance(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceBundle:
+    da = ctx.domain_analysis
+    if not da:
+        return _empty_bundle(ChatIntent.PROJECT_PERFORMANCE, "No domain project breakdown is available.")
+
+    projects = da.get("project_performance") or []
+    prof = da.get("profitability") or {}
+    if not projects:
+        return _empty_bundle(
+            ChatIntent.PROJECT_PERFORMANCE,
+            "No project/segment grouping column (e.g. project_name, store, department) was found in this dataset.",
+        )
+
+    ranked = sorted(
+        projects,
+        key=lambda p: p.get("net_profit") if p.get("net_profit") is not None else float("-inf"),
+        reverse=True,
+    )
+    top = ranked[0]
+    bottom = ranked[-1]
+
+    text = query.normalized_text.lower()
+    if "funding" in text:
+        funding_candidates = [
+            p for p in ranked
+            if p.get("net_profit") is not None and p["net_profit"] > 0 and "operating_at_loss" not in p.get("status_flags", [])
+        ]
+        target = funding_candidates[0] if funding_candidates else top
+        headline = (
+            f"Top candidate for additional funding: {target['entity_name']} "
+            f"(Net Profit: {target.get('net_profit'):,.2f}, Net Margin: {target.get('net_margin_pct', 0):.2f}%, "
+            f"Status: {', '.join(target.get('status_flags', []))})."
+        )
+    elif "underperform" in text or "loss" in text or "least" in text or "overrun" in text:
+        under = [
+            p for p in ranked
+            if any(f in p.get("status_flags", []) for f in ("operating_at_loss", "experiencing_cost_overruns", "insufficient_returns", "at_risk_of_becoming_unprofitable"))
+        ] or [bottom]
+        headline = (
+            f"Underperforming / at-risk {da.get('domain_display_name', '')} projects: "
+            + ", ".join(
+                f"{p['entity_name']} (Net Profit: {p['net_profit']:,.2f})" if p.get("net_profit") is not None else p["entity_name"]
+                for p in under[:4]
+            )
+            + "."
+        )
+    else:
+        headline = (
+            f"Most profitable project: {top['entity_name']} "
+            + (f"(Net Profit: {top['net_profit']:,.2f}, Margin: {top.get('net_margin_pct', 0):.2f}%). " if top.get("net_profit") is not None else ". ")
+            + (
+                f"Least profitable: {bottom['entity_name']} (Net Profit: {bottom['net_profit']:,.2f})."
+                if len(ranked) > 1 and bottom.get("net_profit") is not None
+                else ""
+            )
+        )
+
+    evidence = [
+        ChatEvidence(
+            label=p["entity_name"],
+            value=p.get("net_profit"),
+            display_value=(
+                f"Net Profit: {p['net_profit']:,.2f} | Margin: {p.get('net_margin_pct', 0):.1f}% | Flags: {', '.join(p.get('status_flags', []))}"
+                if p.get("net_profit") is not None
+                else f"Revenue: {p.get('revenue', 0):,.2f}"
+            ),
+            source="project_performance",
+            status=AnswerClassification.CALCULATED,
+        )
+        for p in ranked[:8]
+    ]
+    return EvidenceBundle(
+        intent=ChatIntent.PROJECT_PERFORMANCE,
+        classification=AnswerClassification.CALCULATED,
+        confidence=ConfidenceLevel.HIGH,
+        headline=headline,
+        evidence=evidence,
+        notes=list(prof.get("notes") or []),
+    )
+
+
+def _handle_cost_analysis(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceBundle:
+    da = ctx.domain_analysis
+    if not da or not da.get("cost_analysis"):
+        return _empty_bundle(ChatIntent.COST_ANALYSIS, "No cost analysis is available for this dataset.")
+
+    ca = da["cost_analysis"]
+    breakdown = ca.get("cost_breakdown") or []
+    largest = ca.get("largest_cost_driver")
+    alerts = ca.get("abnormal_expenditure_alerts") or []
+
+    parts: List[str] = []
+    if ca.get("total_expenses") is not None:
+        parts.append(f"Total expenditure is {ca['total_expenses']:,.2f}.")
+    if largest:
+        pct_str = f" ({largest['pct_of_revenue']:.1f}% of revenue)" if largest.get("pct_of_revenue") is not None else ""
+        parts.append(f"Largest cost driver: {largest['label']} at {largest['amount']:,.2f}{pct_str}.")
+    if ca.get("budget_variance_pct") is not None:
+        parts.append(f"Budget variance vs estimated cost: {ca['budget_variance_pct']:+.2f}%.")
+    if alerts:
+        parts.append(f"Abnormal expenditure alerts: {len(alerts)} detected.")
+
+    evidence = [
+        ChatEvidence(
+            label=item["label"],
+            value=item["amount"],
+            display_value=(
+                f"{item['amount']:,.2f} ({item['pct_of_revenue']:.1f}% of revenue)"
+                if item.get("pct_of_revenue") is not None
+                else f"{item['amount']:,.2f}"
+            ),
+            source="cost_analysis",
+            status=AnswerClassification.REPORTED,
+        )
+        for item in breakdown[:8]
+    ]
+    return EvidenceBundle(
+        intent=ChatIntent.COST_ANALYSIS,
+        classification=AnswerClassification.CALCULATED if ca.get("budget_variance_pct") is not None else AnswerClassification.REPORTED,
+        confidence=ConfidenceLevel.HIGH if (breakdown or ca.get("total_expenses") is not None) else ConfidenceLevel.LOW,
+        headline=" ".join(parts) or "Cost breakdown summary.",
+        evidence=evidence,
+        notes=[a["message"] for a in alerts[:4]],
+    )
+
+
+def _handle_cash_flow_analysis(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceBundle:
+    da = ctx.domain_analysis
+    if not da or not da.get("cash_flow_analysis"):
+        return _empty_bundle(ChatIntent.CASH_FLOW_ANALYSIS, "No cash flow analysis is available.")
+
+    cf = da["cash_flow_analysis"]
+    recog = cf.get("revenue_recognition_distinction") or {}
+    evidence: List[ChatEvidence] = []
+
+    for label, key in (
+        ("Booked Revenue", "booked_revenue"),
+        ("Collected Cash", "collected_cash"),
+        ("Recognized Revenue", "recognized_revenue"),
+        ("Uncollected Bookings", "uncollected_bookings"),
+    ):
+        val = recog.get(key)
+        if val is not None:
+            evidence.append(
+                ChatEvidence(
+                    label=label,
+                    value=val,
+                    display_value=f"{val:,.2f}",
+                    source="cash_flow_analysis",
+                    status=AnswerClassification.REPORTED if key != "uncollected_bookings" else AnswerClassification.CALCULATED,
+                )
+            )
+
+    for label, key in (
+        ("Cash on Hand", "cash_on_hand"),
+        ("Customer Outstanding Payments", "customer_outstanding_payments"),
+        ("Operating Cash Flow", "operating_cash_flow"),
+        ("Working Capital", "working_capital"),
+        ("Payments to Contractors", "payments_to_contractors"),
+        ("Supplier Liabilities", "supplier_liabilities"),
+    ):
+        val = cf.get(key)
+        if val is not None:
+            evidence.append(
+                ChatEvidence(
+                    label=label,
+                    value=val,
+                    display_value=f"{val:,.2f}",
+                    source="cash_flow_analysis",
+                    status=AnswerClassification.CALCULATED,
+                )
+            )
+
+    if not evidence:
+        return _empty_bundle(
+            ChatIntent.CASH_FLOW_ANALYSIS,
+            "Cash flow metrics (collected cash, operating cash flow, receivables) are not present in this dataset.",
+        )
+
+    headline = "Cash Flow & Liquidity Summary: " + ", ".join(
+        f"{e.label}={e.display_value}" for e in evidence[:4]
+    )
+    return EvidenceBundle(
+        intent=ChatIntent.CASH_FLOW_ANALYSIS,
+        classification=AnswerClassification.CALCULATED,
+        confidence=ConfidenceLevel.HIGH,
+        headline=headline,
+        evidence=evidence,
+    )
+
+
+def _handle_domain_report(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceBundle:
+    da = ctx.domain_analysis
+    report = (da or {}).get("analyst_report")
+    if not report or not report.get("sections"):
+        return _empty_bundle(ChatIntent.DOMAIN_REPORT, "Full 10-section analyst report is unavailable.")
+
+    lines: List[str] = [f"{report.get('domain_display_name', 'Financial')} — 10-Section Intelligence Report", ""]
+    for sec in report["sections"]:
+        lines.append(f"{sec['number']}. {sec['title'].upper()}")
+        if sec.get("summary"):
+            lines.append(sec["summary"])
+        for b in (sec.get("bullets") or [])[:3]:
+            lines.append(f"  - {b}")
+        lines.append("")
+
+    return EvidenceBundle(
+        intent=ChatIntent.DOMAIN_REPORT,
+        classification=AnswerClassification.CALCULATED,
+        confidence=ConfidenceLevel.HIGH,
+        headline="\n".join(lines).strip(),
+        evidence=[
+            ChatEvidence(
+                label=f"{s['number']}. {s['title']}",
+                display_value=s.get("summary"),
+                source="analyst_report",
+                status=AnswerClassification.CALCULATED,
+            )
+            for s in report["sections"][:8]
+        ],
+    )

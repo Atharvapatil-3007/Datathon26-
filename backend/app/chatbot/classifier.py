@@ -188,6 +188,46 @@ _FOLLOWUP_STARTS = re.compile(
     re.IGNORECASE,
 )
 
+_SCENARIO_PATTERNS = re.compile(
+    r"\b(what\s+if|what\s+happens\s+if|stress\s+test|scenario|sensitivity|"
+    r"(increase|decrease|drop|rise|fall|delay(ed)?)\s+by\s+\d+)\b",
+    re.IGNORECASE,
+)
+
+_INVESTMENT_DECISION_PATTERNS = re.compile(
+    r"\b(should\s+(i|we)\s+(invest|expand|acquire\s+(additional\s+)?land|launch\s+a\s+new)|"
+    r"another\s+(construction\s+)?project|additional\s+land|ready\s+for\s+expansion|"
+    r"investment\s+decision|investment\s+capacity|npv|irr)\b",
+    re.IGNORECASE,
+)
+
+_PROJECT_PERF_PATTERNS = re.compile(
+    r"\b(which\s+(of\s+my\s+)?projects?|most\s+profitable\s+project|least\s+profitable\s+project|"
+    r"underperforming|cost\s+overrun|project\s+performance|receive\s+additional\s+funding|"
+    r"unsold\s+(units|inventory)|units\s+remaining|"
+    r"which\s+(store|department|supplier|plant|client))\b",
+    re.IGNORECASE,
+)
+
+_CASH_FLOW_PATTERNS = re.compile(
+    r"\b(cash\s+flow|cashflow|collected\s+cash|pending\s+(customer\s+)?payments?|"
+    r"booking\s+(revenue\s+)?vs\.?\s+realized|working\s+capital|liquidity|"
+    r"additional\s+capital|contractor\s+payment)\b",
+    re.IGNORECASE,
+)
+
+_COST_ANALYSIS_PATTERNS = re.compile(
+    r"\b(construction\s+cost|land\s+(acquisition\s+)?cost|material\s+cost|labour\s+cost|"
+    r"cost\s+breakdown|largest\s+cost|cost\s+too\s+high|cost\s+per\s+sq|abnormal\s+expenditure)\b",
+    re.IGNORECASE,
+)
+
+_DOMAIN_REPORT_PATTERNS = re.compile(
+    r"\b(full\s+(financial\s+)?analysis|analyst\s+report|10[- ]section|detailed\s+report|"
+    r"industry[- ]specific\s+analysis)\b",
+    re.IGNORECASE,
+)
+
 
 # ---------------------------------------------------------------------------
 # Public entrypoint
@@ -316,8 +356,27 @@ def _pick_intent(
         return ChatIntent.DATA_QUALITY
     if _PERIOD_RANGE.search(normalized):
         return ChatIntent.PERIOD_RANGE
+    if _DOMAIN_REPORT_PATTERNS.search(normalized):
+        return ChatIntent.DOMAIN_REPORT
     if _DATASET_OVERVIEW.search(normalized):
         return ChatIntent.DATASET_OVERVIEW
+
+    # Domain-specific intelligence (scenario, investment decision, projects, costs, cash flow)
+    if (
+        _SCENARIO_PATTERNS.search(normalized)
+        and analysis_mode != "merger_partnership_analysis"
+        and slots.entity != EntityRef.COMBINED
+        and not _MERGER_HINTS.search(normalized)
+    ):
+        return ChatIntent.SCENARIO_ANALYSIS
+    if _INVESTMENT_DECISION_PATTERNS.search(normalized) and analysis_mode != "merger_partnership_analysis":
+        return ChatIntent.INVESTMENT_DECISION
+    if _PROJECT_PERF_PATTERNS.search(normalized):
+        return ChatIntent.PROJECT_PERFORMANCE
+    if _CASH_FLOW_PATTERNS.search(normalized) and not slots.metric_ids:
+        return ChatIntent.CASH_FLOW_ANALYSIS
+    if _COST_ANALYSIS_PATTERNS.search(normalized):
+        return ChatIntent.COST_ANALYSIS
 
     # Roadmap / gap have to beat generic comparisons
     if _ROADMAP_HINTS.search(normalized):

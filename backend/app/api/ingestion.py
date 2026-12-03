@@ -102,6 +102,24 @@ class SQLIngestRequest(BaseModel):
     query: Optional[str] = None
     table_name: Optional[str] = None
     row_limit: Optional[int] = Field(default=None, ge=1, le=1_000_000)
+    business_domain: Optional[str] = Field(default=None, description="Selected business domain")
+    business_subcategory: Optional[str] = Field(default=None, description="Selected business subcategory")
+
+
+class DatasetDomainUpdateRequest(BaseModel):
+    business_domain: str = Field(..., description="Selected business domain id")
+    business_subcategory: Optional[str] = Field(default=None, description="Optional subcategory id")
+
+
+class DatasetMappingUpdateRequest(BaseModel):
+    overrides: Dict[str, Optional[str]] = Field(
+        ...,
+        description="Map of source_column -> canonical_field (or null to unmap)",
+    )
+    business_domain: Optional[str] = Field(
+        default=None,
+        description="Optional domain override when evaluating mapping",
+    )
 
 
 # ============================================================================
@@ -127,6 +145,8 @@ async def upload_dataset(
     delimiter: Optional[str] = Form(default=None, description="Override CSV delimiter"),
     encoding: Optional[str] = Form(default=None, description="Override CSV encoding"),
     member: Optional[str] = Form(default=None, description="ZIP member filename"),
+    business_domain: Optional[str] = Form(default=None, description="Selected business domain"),
+    business_subcategory: Optional[str] = Form(default=None, description="Selected business subcategory"),
     user_id: Optional[str] = Depends(get_optional_user_id),
     settings: Settings = Depends(get_settings),
     manager: IngestionManager = Depends(get_ingestion_manager),
@@ -145,6 +165,10 @@ async def upload_dataset(
         options["encoding"] = encoding
     if member:
         options["member"] = member
+    if business_domain:
+        options["business_domain"] = business_domain
+    if business_subcategory:
+        options["business_subcategory"] = business_subcategory
 
     temp_path = await _save_upload_to_temp(file, settings.max_upload_size_bytes)
     log.info(
@@ -196,6 +220,8 @@ async def ingest_sql(
         table_name=payload.table_name,
         row_limit=payload.row_limit,
         user_id=user_id,
+        business_domain=payload.business_domain,
+        business_subcategory=payload.business_subcategory,
     )
     return IngestionResponse.model_validate(result.to_response(status=final_status))
 
@@ -296,6 +322,141 @@ async def reprofile(
         profile=payload,
         profiled_at=payload.get("metadata", {}).get("generated_at") if payload else None,
     )
+
+
+# ----------------------------------------------------------------------------
+# Business Domain & Column Mapping endpoints
+# ----------------------------------------------------------------------------
+@router_datasets.get(
+    "/{dataset_id}/domain",
+    summary="Get selected and auto-detected business domain for a dataset",
+)
+async def get_dataset_domain(
+    dataset_id: str,
+    user_id: Optional[str] = Depends(get_optional_user_id),
+    manager: IngestionManager = Depends(get_ingestion_manager),
+) -> Dict[str, Any]:
+    row = await run_in_threadpool(manager.get_dataset_summary, dataset_id, user_id=user_id)
+    if row is None:
+        raise DatasetNotFoundError(f"Dataset '{dataset_id}' not found")
+    meta = row.get("metadata") or {}
+    return {
+        "dataset_id": dataset_id,
+        "business_domain": meta.get("business_domain") or "general_business",
+        "business_subcategory": meta.get("business_subcategory"),
+        "domain_source": meta.get("domain_source") or "auto_detected",
+        "detected_domain": meta.get("detected_domain"),
+    }
+
+
+@router_datasets.put(
+    "/{dataset_id}/domain",
+    summary="Set or update business domain & subcategory for a dataset",
+)
+async def update_dataset_domain(
+    dataset_id: str,
+    payload: DatasetDomainUpdateRequest,
+    user_id: Optional[str] = Depends(get_optional_user_id),
+    manager: IngestionManager = Depends(get_ingestion_manager),
+) -> Dict[str, Any]:
+    from app.analysis.column_mapper import map_columns_for_domain
+    from app.analysis.domain_registry import normalize_domain_id
+
+    norm = normalize_domain_id(payload.business_domain)
+    if norm is None:
+        raise HTTPException(status_code=400, detail=f"Unsupported business domain: {payload.business_domain}")
+
+    row = await run_in_threadpool(manager.get_dataset_summary, dataset_id, user_id=user_id)
+    if row is None:
+        raise DatasetNotFoundError(f"Dataset '{dataset_id}' not found")
+
+    profile = row.get("profile") or {}
+    mapping = map_columns_for_domain(norm, profile=profile)
+    patch = {
+        "business_domain": norm.value,
+        "business_subcategory": payload.business_subcategory,
+        "domain_source": "user_selected",
+        "suggested_column_mapping": mapping.to_dict(),
+    }
+    await run_in_threadpool(
+        manager.supabase.update_dataset_metadata_fields,
+        dataset_id,
+        patch,
+        user_id=user_id,
+    )
+    return {
+        "dataset_id": dataset_id,
+        "business_domain": norm.value,
+        "business_subcategory": payload.business_subcategory,
+        "domain_source": "user_selected",
+        "mapping": mapping.to_dict(),
+    }
+
+
+@router_datasets.get(
+    "/{dataset_id}/mapping",
+    summary="Get intelligent domain-aware column mapping for a dataset",
+)
+async def get_dataset_mapping(
+    dataset_id: str,
+    business_domain: Optional[str] = Query(default=None),
+    user_id: Optional[str] = Depends(get_optional_user_id),
+    manager: IngestionManager = Depends(get_ingestion_manager),
+) -> Dict[str, Any]:
+    from app.analysis.column_mapper import map_columns_for_domain
+    from app.analysis.domain_registry import get_domain, normalize_domain_id
+
+    row = await run_in_threadpool(manager.get_dataset_summary, dataset_id, user_id=user_id)
+    if row is None:
+        raise DatasetNotFoundError(f"Dataset '{dataset_id}' not found")
+
+    meta = row.get("metadata") or {}
+    domain = normalize_domain_id(business_domain) or normalize_domain_id(meta.get("business_domain")) or "general_business"
+    overrides = meta.get("column_mapping") or {}
+    mapping = map_columns_for_domain(domain, profile=row.get("profile") or {}, overrides=overrides)
+    domain_def = get_domain(domain)
+    return {
+        "dataset_id": dataset_id,
+        "business_domain": domain_def.domain_id.value,
+        "available_fields": [f.to_dict() for f in domain_def.fields.values()],
+        "mapping": mapping.to_dict(),
+    }
+
+
+@router_datasets.put(
+    "/{dataset_id}/mapping",
+    summary="Confirm or override column mappings for a dataset",
+)
+async def update_dataset_mapping(
+    dataset_id: str,
+    payload: DatasetMappingUpdateRequest,
+    user_id: Optional[str] = Depends(get_optional_user_id),
+    manager: IngestionManager = Depends(get_ingestion_manager),
+) -> Dict[str, Any]:
+    from app.analysis.column_mapper import map_columns_for_domain
+    from app.analysis.domain_registry import normalize_domain_id
+
+    row = await run_in_threadpool(manager.get_dataset_summary, dataset_id, user_id=user_id)
+    if row is None:
+        raise DatasetNotFoundError(f"Dataset '{dataset_id}' not found")
+
+    meta = row.get("metadata") or {}
+    domain = normalize_domain_id(payload.business_domain) or normalize_domain_id(meta.get("business_domain")) or "general_business"
+    merged_overrides = dict(meta.get("column_mapping") or {})
+    merged_overrides.update(payload.overrides)
+
+    mapping = map_columns_for_domain(domain, profile=row.get("profile") or {}, overrides=merged_overrides)
+    await run_in_threadpool(
+        manager.supabase.update_dataset_metadata_fields,
+        dataset_id,
+        {"column_mapping": merged_overrides, "suggested_column_mapping": mapping.to_dict()},
+        user_id=user_id,
+    )
+    return {
+        "dataset_id": dataset_id,
+        "business_domain": mapping.domain.value,
+        "mapping": mapping.to_dict(),
+    }
 
 
 # ============================================================================

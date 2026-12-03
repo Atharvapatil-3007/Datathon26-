@@ -47,6 +47,22 @@ def _self_suggestions(ctx: ChatContext, limit: int) -> List[str]:
     present = _present_metric_ids(ctx)
     ratios_present = _present_ratio_ids(ctx)
 
+    if ctx.business_domain == "real_estate":
+        out.extend([
+            "Should I invest in another construction project?",
+            "Which of my projects is generating the highest profit?",
+            "What happens if construction costs increase by 10%?",
+            "Is my construction cost too high?",
+            "Show me the full 10-section financial analysis",
+        ])
+    elif ctx.business_domain == "retail":
+        out.extend([
+            "Should I expand with another store?",
+            "Which store or product is most profitable?",
+            "What happens if direct costs increase by 10%?",
+            "Show me the full 10-section financial analysis",
+        ])
+
     if ctx.analysis_result and ctx.analysis_result.financial_health:
         out.append("How financially healthy are we?")
     if MetricId.REVENUE in present:
