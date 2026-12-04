@@ -131,6 +131,7 @@ class ChatContext:
     market: Optional[EntityContext] = None
     analysis_result: Optional[AnalysisResult] = None      # cached full Phase 3 output
     business_domain: Optional[str] = None
+    business_subcategory: Optional[str] = None
     domain_analysis: Optional[Dict[str, Any]] = None
     warnings: List[str] = field(default_factory=list)
 
@@ -191,6 +192,7 @@ def build_context(
                 secondary_dataset_id,
                 primary_display_name=primary_display_name or primary_entity.display_name,
                 secondary_display_name=secondary_display_name or secondary_entity.display_name,
+                business_domain=business_domain,
             )
         except Exception as exc:  # noqa: BLE001
             log.warning("chatbot_merger_analysis_failed_soft", error=str(exc))
@@ -215,6 +217,7 @@ def build_context(
                 competitor_display_name=secondary_display_name or secondary_entity.display_name,
                 market_display_name=market_display_name
                 or (market_entity.display_name if market_entity else None),
+                business_domain=business_domain,
             )
         except Exception as exc:  # noqa: BLE001
             log.warning("chatbot_benchmark_analysis_failed_soft", error=str(exc))
@@ -234,6 +237,7 @@ def build_context(
 
     meta = primary_entity.row.get("metadata") or {}
     eff_domain = business_domain or meta.get("business_domain")
+    eff_sub = meta.get("business_subcategory")
     domain_analysis = analysis_result.domain_analysis if analysis_result else None
     if not domain_analysis and primary_entity.profile:
         try:
@@ -249,13 +253,16 @@ def build_context(
             domain_analysis = get_domain_analyzer(d_norm).analyze(
                 profile=primary_entity.profile,
                 df=primary_entity.df,
-                subcategory=meta.get("business_subcategory"),
+                subcategory=eff_sub,
                 mapping_overrides=meta.get("column_mapping"),
             ).to_dict()
         except Exception as exc:  # noqa: BLE001
             log.warning("chatbot_domain_analysis_soft_fail", error=str(exc))
-    if domain_analysis and not eff_domain:
-        eff_domain = domain_analysis.get("domain")
+    if domain_analysis:
+        if not eff_domain:
+            eff_domain = domain_analysis.get("domain")
+        if not eff_sub:
+            eff_sub = domain_analysis.get("subcategory")
 
     ctx = ChatContext(
         analysis_mode=mode,
@@ -264,6 +271,7 @@ def build_context(
         market=market_entity,
         analysis_result=analysis_result,
         business_domain=eff_domain,
+        business_subcategory=eff_sub,
         domain_analysis=domain_analysis,
         warnings=warnings,
     )

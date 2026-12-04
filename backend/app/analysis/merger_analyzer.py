@@ -47,6 +47,8 @@ from app.analysis.types import (
     Confidence,
     EntitySnapshot,
     HealthScore,
+    Insight,
+    InsightKind,
     LabeledMetric,
     MetricDirection,
     MetricId,
@@ -112,7 +114,19 @@ def run_merger_analysis(
     primary_display_name: Optional[str] = None,
     secondary_display_name: Optional[str] = None,
     user_id: Optional[str] = None,
+    business_domain: Optional[str] = None,
+    business_subcategory: Optional[str] = None,
+    primary_mapping_overrides: Optional[Dict[str, Optional[str]]] = None,
+    secondary_mapping_overrides: Optional[Dict[str, Optional[str]]] = None,
 ) -> AnalysisResult:
+    from app.analysis.domain_intelligence import (
+        evaluate_domain_merger,
+        merge_domain_labeled_metrics,
+        resolve_domain_for_datasets,
+        run_domain_profile,
+    )
+    from app.analysis.domain_registry import BusinessDomain
+
     started = time.perf_counter()
 
     if primary_dataset_id == secondary_dataset_id:
@@ -128,27 +142,59 @@ def run_merger_analysis(
 
     a_name = primary_display_name or a_row.get("original_filename") or primary_dataset_id
     b_name = secondary_display_name or b_row.get("original_filename") or secondary_dataset_id
+
+    resolved_domain, resolved_sub, domain_mismatch_warnings = resolve_domain_for_datasets(
+        business_domain,
+        business_subcategory,
+        (a_row, a_df),
+        (b_row, b_df),
+    )
+
     log.info(
         "merger_analysis_started",
         primary=primary_dataset_id,
         secondary=secondary_dataset_id,
         deal_type=deal_type,
+        business_domain=resolved_domain.value,
+        subcategory=resolved_sub,
     )
 
-    # --- Extract both --------------------------------------------------------
+    # --- Domain Intelligence on both companies (same centralized engine) ---
+    a_domain_res = run_domain_profile(
+        resolved_domain,
+        row=a_row,
+        df=a_df,
+        subcategory=resolved_sub,
+        mapping_overrides=primary_mapping_overrides,
+    )
+    b_domain_res = run_domain_profile(
+        resolved_domain,
+        row=b_row,
+        df=b_df,
+        subcategory=resolved_sub,
+        mapping_overrides=secondary_mapping_overrides,
+    )
+
+    # --- Extract both (generic + domain backfill if domain-only columns) ---
     a_extract = extract_metrics(a_profile, df=a_df)
     b_extract = extract_metrics(b_profile, df=b_df)
 
-    if not a_extract.metrics or not b_extract.metrics:
+    has_domain_a = bool(a_domain_res.extraction.values)
+    has_domain_b = bool(b_domain_res.extraction.values)
+    if (not a_extract.metrics and not has_domain_a) or (not b_extract.metrics and not has_domain_b):
         raise InsufficientDataError(
             "Both datasets need at least one recognized financial metric.",
         )
+
+    a_metrics_base = merge_domain_labeled_metrics(a_extract, a_domain_res)
+    b_metrics_base = merge_domain_labeled_metrics(b_extract, b_domain_res)
 
     a_ratios = compute_ratios(a_extract.value_map)
     b_ratios = compute_ratios(b_extract.value_map)
 
     # --- Compatibility check -------------------------------------------------
     warnings = _check_compatibility(a_extract, b_extract, a_row, b_row, deal_type)
+    warnings = list(dict.fromkeys(warnings + domain_mismatch_warnings))
 
     # --- Build combined scenario --------------------------------------------
     combined_scenario, combined_value_map, combined_ratios = _build_combined_scenario(
@@ -160,14 +206,58 @@ def run_merger_analysis(
         HealthInputs(value_map=combined_value_map, ratios=combined_ratios, trends={})
     )
 
-    # --- Synergies + risks ---------------------------------------------------
-    synergies = _identify_synergies(a_extract.value_map, b_extract.value_map)
-    risks = _identify_risks(
+    # --- Domain Merger Intelligence -----------------------------------------
+    merger_domain_payload = evaluate_domain_merger(
+        domain=resolved_domain,
+        subcategory=resolved_sub,
+        primary_name=a_name,
+        secondary_name=b_name,
+        primary_res=a_domain_res,
+        secondary_res=b_domain_res,
+        deal_type=deal_type,
+        mismatch_warnings=domain_mismatch_warnings,
+    )
+
+    # --- Synergies + risks (merge domain + generic without duplicates) ------
+    generic_synergies = _identify_synergies(a_extract.value_map, b_extract.value_map)
+    domain_synergy_objs = [
+        SynergyItem(
+            kind=s["kind"],
+            title=s["title"],
+            description=s["description"],
+            magnitude_hint=s.get("magnitude_hint"),
+            supporting_metrics=s.get("supporting_metrics", []),
+        )
+        for s in merger_domain_payload.get("synergies", [])
+    ]
+    synergies: List[SynergyItem] = []
+    seen_syn = set()
+    for s in (domain_synergy_objs + generic_synergies):
+        if s.title not in seen_syn:
+            synergies.append(s)
+            seen_syn.add(s.title)
+
+    generic_risks = _identify_risks(
         a_value_map=a_extract.value_map,
         b_value_map=b_extract.value_map,
         combined_value_map=combined_value_map,
         combined_ratios=combined_ratios,
     )
+    domain_risk_objs = [
+        RiskItem(
+            severity=Priority(r["severity"]),
+            title=r["title"],
+            description=r["description"],
+            supporting_metrics=r.get("supporting_metrics", []),
+        )
+        for r in merger_domain_payload.get("risks", [])
+    ]
+    risks: List[RiskItem] = []
+    seen_risk = set()
+    for r in (domain_risk_objs + generic_risks):
+        if r.title not in seen_risk:
+            risks.append(r)
+            seen_risk.add(r.title)
 
     # --- Attractiveness score -----------------------------------------------
     attractiveness = _attractiveness_score(
@@ -180,8 +270,8 @@ def run_merger_analysis(
     )
 
     # --- Insights ------------------------------------------------------------
-    metrics_a_by_id = _metrics_by_id(a_extract.metrics + a_ratios)
-    metrics_b_by_id = _metrics_by_id(b_extract.metrics + b_ratios)
+    metrics_a_by_id = _metrics_by_id(a_metrics_base + a_ratios)
+    metrics_b_by_id = _metrics_by_id(b_metrics_base + b_ratios)
     metrics_c_by_id = _metrics_by_id(combined_scenario.metrics + combined_ratios)
 
     bundle = generate_merger_insights(
@@ -192,20 +282,59 @@ def run_merger_analysis(
         risks=risks,
     )
 
+    m_rec = merger_domain_payload.get("merger_recommendation") or {}
+    recommendations = list(bundle.recommendations)
+    if m_rec.get("recommendation"):
+        recommendations.insert(
+            0,
+            Insight(
+                kind=InsightKind.RECOMMENDATION,
+                text=f"[{m_rec['recommendation']}] {m_rec.get('rationale', '')}",
+                related_metrics=["revenue", "net_profit", "debt_to_equity"],
+                priority=Priority.HIGH,
+            ),
+        )
+    for cond in (m_rec.get("conditions") or [])[:2]:
+        recommendations.append(
+            Insight(
+                kind=InsightKind.RECOMMENDATION,
+                text=cond,
+                related_metrics=[],
+                priority=Priority.MEDIUM,
+            )
+        )
+
+    strengths = list(dict.fromkeys(
+        [f"{a_name}: {s}" for s in a_domain_res.strengths[:2]]
+        + [f"{b_name}: {s}" for s in b_domain_res.strengths[:2]]
+        + bundle.strengths
+    ))
+    weaknesses = list(dict.fromkeys(
+        [f"{a_name}: {w}" for w in a_domain_res.weaknesses[:2]]
+        + [f"{b_name}: {w}" for w in b_domain_res.weaknesses[:2]]
+        + bundle.weaknesses
+    ))
+    opportunities = list(dict.fromkeys(
+        [s.title + ": " + s.description for s in domain_synergy_objs[:3]]
+        + bundle.opportunities
+    ))
+
     # --- Assemble ------------------------------------------------------------
     primary_entity = EntitySnapshot(
         entity_id=primary_dataset_id,
         display_name=a_name,
-        metrics=a_extract.metrics + a_ratios,
-        period_start=a_extract.period_start,
-        period_end=a_extract.period_end,
+        metrics=a_metrics_base + a_ratios,
+        period_start=a_extract.period_start or a_domain_res.extraction.period_start,
+        period_end=a_extract.period_end or a_domain_res.extraction.period_end,
+        entity_type=resolved_domain.value,
     )
     secondary_entity = EntitySnapshot(
         entity_id=secondary_dataset_id,
         display_name=b_name,
-        metrics=b_extract.metrics + b_ratios,
-        period_start=b_extract.period_start,
-        period_end=b_extract.period_end,
+        metrics=b_metrics_base + b_ratios,
+        period_start=b_extract.period_start or b_domain_res.extraction.period_start,
+        period_end=b_extract.period_end or b_domain_res.extraction.period_end,
+        entity_type=resolved_domain.value,
     )
 
     forecasting = {
@@ -222,6 +351,17 @@ def run_merger_analysis(
         "status": "estimated",
     }
 
+    base_summary = _summary_text(
+        a_name, b_name, deal_type, combined_health, attractiveness
+    )
+    if resolved_domain != BusinessDomain.GENERAL_BUSINESS and m_rec.get("recommendation"):
+        summary_text = (
+            f"[{merger_domain_payload['domain_display_name']}] Recommendation: "
+            f"{m_rec['recommendation']}. {m_rec.get('rationale', '')} {base_summary}"
+        )
+    else:
+        summary_text = base_summary
+
     result = AnalysisResult(
         mode=AnalysisMode.MERGER_PARTNERSHIP_ANALYSIS,
         primary_entity=primary_entity,
@@ -232,16 +372,15 @@ def run_merger_analysis(
         ratios=combined_ratios,
         synergies=synergies,
         risks=risks,
-        strengths=bundle.strengths,
-        weaknesses=bundle.weaknesses,
-        opportunities=bundle.opportunities,
+        strengths=strengths,
+        weaknesses=weaknesses,
+        opportunities=opportunities,
         insights=bundle.insights,
-        recommendations=bundle.recommendations,
-        summary_text=_summary_text(
-            a_name, b_name, deal_type, combined_health, attractiveness
-        ),
-        warnings=warnings,
+        recommendations=recommendations,
+        summary_text=summary_text,
+        warnings=list(dict.fromkeys(warnings + merger_domain_payload.get("warnings", []))),
         confidence=_confidence(a_extract, b_extract),
+        domain_analysis=merger_domain_payload,
         forecasting=forecasting,
     )
 
@@ -255,6 +394,8 @@ def run_merger_analysis(
         "merger_analysis_completed",
         primary=primary_dataset_id,
         secondary=secondary_dataset_id,
+        business_domain=resolved_domain.value,
+        recommendation=m_rec.get("recommendation"),
         synergies=len(synergies),
         risks=len(risks),
         attractiveness=attractiveness,

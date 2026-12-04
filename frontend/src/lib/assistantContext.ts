@@ -15,6 +15,71 @@ const K_DATASET_ID = "finsight.last_dataset_id";
 const K_DATASET_NAME = "finsight.last_dataset_name";
 const K_ANALYSIS_MODE = "finsight.last_analysis_mode";
 const K_ANALYSIS_RESULT = "finsight.last_analysis_result";
+const K_ACTIVE_DOMAIN = "finsight.active_business_domain";
+const K_ACTIVE_SUBCATEGORY = "finsight.active_business_subcategory";
+const K_DOMAIN_BY_DATASET = "finsight.domain_by_dataset";
+
+export interface DomainPreference {
+  domain: string;
+  subcategory: string;
+}
+
+/* -------------------------------------------------------------------------
+ * Centralized Business Domain preference tracking across all 3 analysis modes
+ * ------------------------------------------------------------------------- */
+export function rememberDomainPreference(
+  domain: string,
+  subcategory = "",
+  datasetId?: string | null,
+) {
+  try {
+    if (domain) {
+      window.localStorage.setItem(K_ACTIVE_DOMAIN, domain);
+      window.localStorage.setItem(K_ACTIVE_SUBCATEGORY, subcategory || "");
+    } else {
+      window.localStorage.removeItem(K_ACTIVE_DOMAIN);
+      window.localStorage.removeItem(K_ACTIVE_SUBCATEGORY);
+    }
+    if (datasetId) {
+      const raw = window.localStorage.getItem(K_DOMAIN_BY_DATASET);
+      const map: Record<string, DomainPreference> = raw ? JSON.parse(raw) : {};
+      if (domain) {
+        map[datasetId] = { domain, subcategory: subcategory || "" };
+      } else {
+        delete map[datasetId];
+      }
+      window.localStorage.setItem(K_DOMAIN_BY_DATASET, JSON.stringify(map));
+    }
+  } catch {
+    // localStorage may be unavailable — ignore.
+  }
+}
+
+export function getRememberedDomain(datasetId?: string | null): DomainPreference | null {
+  try {
+    if (datasetId) {
+      const raw = window.localStorage.getItem(K_DOMAIN_BY_DATASET);
+      if (raw) {
+        const map = JSON.parse(raw) as Record<string, DomainPreference>;
+        if (map[datasetId]?.domain) return map[datasetId];
+      }
+    }
+    const domain = window.localStorage.getItem(K_ACTIVE_DOMAIN);
+    if (!domain) return null;
+    const subcategory = window.localStorage.getItem(K_ACTIVE_SUBCATEGORY) || "";
+    return { domain, subcategory };
+  } catch {
+    return null;
+  }
+}
+
+export function clearCachedAnalysisResult() {
+  try {
+    window.localStorage.removeItem(K_ANALYSIS_RESULT);
+  } catch {
+    /* ignore */
+  }
+}
 
 /* -------------------------------------------------------------------------
  * Dataset tracking

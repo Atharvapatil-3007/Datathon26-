@@ -75,9 +75,12 @@ def run_self_analysis(
     investment_params: Optional[Dict[str, Any]] = None,
 ) -> AnalysisResult:
     """Public entrypoint used by the API layer."""
-    from app.analysis.domain_detector import detect_business_domain
-    from app.analysis.domain_registry import BusinessDomain, normalize_domain_id
-    from app.analysis.domains.factory import get_domain_analyzer
+    from app.analysis.domain_intelligence import (
+        merge_domain_labeled_metrics,
+        resolve_domain_for_datasets,
+        run_domain_profile,
+    )
+    from app.analysis.domain_registry import BusinessDomain
 
     started = time.perf_counter()
 
@@ -86,20 +89,12 @@ def run_self_analysis(
     metadata: Dict[str, Any] = row.get("metadata") or {}
     filename = display_name or row.get("original_filename") or dataset_id
 
-    # Resolve domain: explicit arg -> saved dataset metadata -> auto-detect
-    resolved_domain = (
-        normalize_domain_id(business_domain)
-        or normalize_domain_id(metadata.get("business_domain"))
+    # Resolve domain: explicit arg -> saved dataset metadata -> auto-detect + mismatch check
+    resolved_domain, resolved_sub, domain_warnings = resolve_domain_for_datasets(
+        business_domain,
+        business_subcategory,
+        (row, df),
     )
-    if resolved_domain is None:
-        col_names = [
-            c.get("name")
-            for c in (profile.get("column_profiles") or [])
-            if isinstance(c, dict) and c.get("name")
-        ]
-        resolved_domain = detect_business_domain(col_names, filename=filename).suggested_domain
-
-    resolved_sub = business_subcategory or metadata.get("business_subcategory")
     resolved_overrides = mapping_overrides if mapping_overrides is not None else metadata.get("column_mapping")
 
     log.info(
@@ -111,9 +106,9 @@ def run_self_analysis(
     )
 
     # 1. Run domain-specific analysis engine.
-    domain_analyzer = get_domain_analyzer(resolved_domain)
-    domain_result = domain_analyzer.analyze(
-        profile=profile,
+    domain_result = run_domain_profile(
+        resolved_domain,
+        row=row,
         df=df,
         subcategory=resolved_sub,
         mapping_overrides=resolved_overrides,
@@ -130,10 +125,8 @@ def run_self_analysis(
             details={"detected_shape": extraction.detected_shape},
         )
 
-    # Backfill LabeledMetrics from domain analyzer if generic extractor missed domain-only columns
-    metrics_list = list(extraction.metrics)
-    if not metrics_list and domain_result.labeled_metrics:
-        metrics_list = list(domain_result.labeled_metrics)
+    # Backfill LabeledMetrics & value_map from domain analyzer if generic extractor missed domain-only columns
+    metrics_list = merge_domain_labeled_metrics(extraction, domain_result)
 
     # 3. Compute ratios.
     ratios = compute_ratios(extraction.value_map)
@@ -200,7 +193,7 @@ def run_self_analysis(
     if resolved_domain != BusinessDomain.GENERAL_BUSINESS and domain_result.analyst_report:
         summary = f"[{domain_result.domain_display_name}] {domain_result.analyst_report.sections[0].summary}"
 
-    all_warnings = list(dict.fromkeys(list(extraction.warnings) + list(domain_result.warnings)))
+    all_warnings = list(dict.fromkeys(list(extraction.warnings) + list(domain_result.warnings) + domain_warnings))
 
     result = AnalysisResult(
         mode=AnalysisMode.SELF_ANALYSIS,

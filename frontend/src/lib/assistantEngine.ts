@@ -153,6 +153,52 @@ export function answerQuestion(
     return combinedAnswer(result, conf);
   }
 
+  // ---- Domain-aware merger & benchmark verdicts ----
+  const domAny = result.domain_analysis as Record<string, any> | null | undefined;
+  if (domAny && "analysis_mode" in domAny) {
+    if (
+      domAny.analysis_mode === "merger_partnership_analysis" &&
+      matches(q, ["recommend", "verdict", "merger", "partnership", "beneficial", "should"])
+    ) {
+      const rec = domAny.merger_recommendation;
+      if (rec) {
+        return {
+          text: `${domAny.domain_display_name} Merger Assessment: ${rec.recommendation}. ${rec.rationale}`,
+          evidence: (rec.supporting_evidence || []).slice(0, 5).map((ev: string, i: number) => ({
+            label: `Evidence ${i + 1}`,
+            value: ev,
+          })),
+          source: `Domain Intelligence (${domAny.domain_display_name})`,
+          confidence: conf,
+          status: "scenario",
+        };
+      }
+    }
+    if (
+      domAny.analysis_mode === "competitor_market_benchmark" &&
+      matches(q, ["action plan", "roadmap", "improve", "recommend", "advantage", "kpi"])
+    ) {
+      const plan = domAny.action_plan;
+      const items = [
+        ...(plan?.high_priority || []),
+        ...(plan?.medium_priority || []),
+        ...(plan?.long_term_strategic || []),
+      ];
+      if (items.length > 0) {
+        return {
+          text: `${domAny.domain_display_name} Gap-Linked Roadmap (${domAny.scope_disclaimer || "Uploaded dataset scope only."})`,
+          evidence: items.slice(0, 5).map((it: any) => ({
+            label: it.title || it.linked_gap_metric || "Action",
+            value: it.action,
+          })),
+          source: `Domain Intelligence (${domAny.domain_display_name})`,
+          confidence: conf,
+          status: "calculated",
+        };
+      }
+    }
+  }
+
   // ---- Generic fallback: use summary_text ----
   return {
     text: result.summary_text,

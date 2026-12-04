@@ -224,6 +224,26 @@ export const api = {
     );
   },
 
+  detectDomain(
+    payload: { dataset_id?: string; column_names?: string[]; filename?: string },
+    signal?: AbortSignal,
+  ): Promise<{
+    suggested_domain: string;
+    display_name: string;
+    confidence: number;
+    reason: string;
+  }> {
+    return request(
+      "/api/v1/analysis/domains/detect",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+      signal,
+    );
+  },
+
   updateDatasetDomain(
     datasetId: string,
     business_domain: string,
@@ -327,6 +347,10 @@ export const api = {
       deal_type?: string;
       primary_display_name?: string;
       secondary_display_name?: string;
+      business_domain?: string;
+      business_subcategory?: string;
+      primary_mapping_overrides?: Record<string, string | null>;
+      secondary_mapping_overrides?: Record<string, string | null>;
     },
     signal?: AbortSignal,
   ): Promise<AnalysisResult> {
@@ -349,6 +373,12 @@ export const api = {
       primary_display_name?: string;
       competitor_display_name?: string;
       market_display_name?: string;
+      business_domain?: string;
+      business_subcategory?: string;
+      primary_mapping_overrides?: Record<string, string | null>;
+      competitor_mapping_overrides?: Record<string, string | null>;
+      market_mapping_overrides?: Record<string, string | null>;
+      additional_competitor_dataset_ids?: string[];
     },
     signal?: AbortSignal,
   ): Promise<AnalysisResult> {

@@ -29,9 +29,11 @@ import {
   HealthCard,
   InsightsCard,
 } from "./_shared";
+import { MergerDomainSection } from "./MergerDomainSection";
 import type {
   AnalysisResult,
   LabeledMetric,
+  MergerDomainAnalysisPayload,
   SynergyItem,
 } from "@/lib/types";
 
@@ -219,6 +221,12 @@ export function MergerAnalysisView({
 
   const primaryName = result.primary_entity?.display_name ?? "Company A";
   const secondaryName = result.secondary_entity?.display_name ?? "Company B";
+  const mergerDomain =
+    result.domain_analysis &&
+    "analysis_mode" in result.domain_analysis &&
+    result.domain_analysis.analysis_mode === "merger_partnership_analysis"
+      ? (result.domain_analysis as MergerDomainAnalysisPayload)
+      : null;
   const activeRatesData =
     rateMode === "ratio" && ratioChartData.length > 0 ? ratioChartData : percentChartData;
   const isRatioMode = rateMode === "ratio" && ratioChartData.length > 0;
@@ -229,14 +237,28 @@ export function MergerAnalysisView({
         eyebrow="Executive summary"
         title="Combination narrative"
         action={
-          <Button onClick={onReset} size="sm">
-            Change inputs
-          </Button>
+          <div className="flex items-center gap-2">
+            {mergerDomain && (
+              <span className="chip text-[11px] font-medium text-brand border-brand-muted/60 bg-brand-soft">
+                Domain: {mergerDomain.domain_display_name}
+              </span>
+            )}
+            <Button onClick={onReset} size="sm">
+              Change inputs
+            </Button>
+          </div>
         }
       >
         <p className="text-sm text-ink-muted leading-relaxed text-pretty">
           {result.summary_text || "Summary unavailable."}
         </p>
+        {result.warnings.length > 0 && (
+          <ul className="mt-3 space-y-1 text-xs text-warn">
+            {result.warnings.slice(0, 4).map((w) => (
+              <li key={w}>· {w}</li>
+            ))}
+          </ul>
+        )}
       </Card>
 
       <CombinationHero
@@ -520,6 +542,14 @@ export function MergerAnalysisView({
         insights={result.insights}
         recommendations={result.recommendations}
       />
+
+      {mergerDomain && (
+        <MergerDomainSection
+          domainData={mergerDomain}
+          primaryName={primaryName}
+          secondaryName={secondaryName}
+        />
+      )}
 
       {result.confidence && (
         <ConfidenceFooter

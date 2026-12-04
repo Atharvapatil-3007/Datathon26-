@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
+from app.chatbot.prompts import build_domain_mode_prompt
 from app.chatbot.types import ChatEvidence
 from app.utils.logging import get_logger
 
@@ -41,6 +42,10 @@ def paraphrase(
     evidence: Iterable[ChatEvidence],
     *,
     intent_label: Optional[str] = None,
+    analysis_mode: Optional[str] = None,
+    business_domain: Optional[str] = None,
+    business_subcategory: Optional[str] = None,
+    domain_analysis: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Optionally rewrite ``deterministic_answer`` while preserving numbers.
 
@@ -48,19 +53,21 @@ def paraphrase(
     unchanged. If a provider is wired up later:
 
       1. Send the deterministic answer + evidence to the model with a strict
-         system prompt that forbids changing numeric values.
+         system prompt that injects industry + mode context and forbids changing
+         numeric values.
       2. Verify every number from the source appears in the rewrite.
       3. If verification fails, fall back to the deterministic answer.
     """
     if not is_enabled():
         return deterministic_answer
 
-    # ---- Placeholder integration -----------------------------------------
-    # Real integrators plug their SDK in here. The block below is intentionally
-    # left empty; if it ever gets replaced, the safety check underneath
-    # guarantees the output still contains every numeric fact from the
-    # deterministic answer. Anything else is treated as a failure and the
-    # deterministic answer wins.
+    system_prompt = build_domain_mode_prompt(
+        analysis_mode=analysis_mode,
+        business_domain=business_domain,
+        business_subcategory=business_subcategory,
+        domain_analysis=domain_analysis,
+    )
+
     try:
         rewritten: Optional[str] = None
         openai_key = os.getenv("OPENAI_API_KEY", "").strip()
@@ -82,15 +89,17 @@ def paraphrase(
                     "messages": [
                         {
                             "role": "system",
-                            "content": (
-                                "You are FinSight's industry financial analyst. Rewrite the verified "
-                                "analysis clearly while keeping EVERY numeric figure and status label "
-                                "(REPORTED/CALCULATED/ESTIMATED/SCENARIO/UNAVAILABLE) exact."
-                            ),
+                            "content": system_prompt,
                         },
                         {
                             "role": "user",
-                            "content": f"Intent: {intent_label}\n\nVerified Analysis:\n{deterministic_answer}\n\nEvidence:\n{evidence_lines}",
+                            "content": (
+                                f"Intent: {intent_label}\n"
+                                f"Mode: {analysis_mode or 'self_analysis'}\n"
+                                f"Domain: {business_domain or 'general_business'}\n\n"
+                                f"Verified Analysis:\n{deterministic_answer}\n\n"
+                                f"Evidence:\n{evidence_lines}"
+                            ),
                         },
                     ],
                 },

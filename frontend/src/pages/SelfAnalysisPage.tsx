@@ -5,13 +5,14 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { ErrorBanner, ProgressLoader } from "@/components/ui/States";
 import { SelfAnalysisView } from "@/components/analysis/SelfAnalysisView";
+import { DomainSelectorCard } from "@/components/analysis/DomainSelectorCard";
 import { ChatPanel } from "@/components/chat/ChatPanel";
 import { api, ApiError } from "@/lib/api";
 import { rememberAnalysis, rememberDataset } from "@/lib/assistantContext";
+import { resolveInitialDomain, setStoredDomainSelection } from "@/lib/domainSelection";
 import type {
   AnalysisResult,
   BusinessDomainDescriptor,
-  ColumnMappingItem,
   DatasetSummary,
 } from "@/lib/types";
 
@@ -26,11 +27,6 @@ export default function SelfAnalysisPage() {
   const [domains, setDomains] = useState<BusinessDomainDescriptor[]>([]);
   const [selectedDomain, setSelectedDomain] = useState<string>("");
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>("");
-  const [showMapping, setShowMapping] = useState(false);
-  const [mappingDraft, setMappingDraft] = useState<Record<string, string | null>>({});
-  const [availableFields, setAvailableFields] = useState<
-    Array<{ field_id: string; display_name: string; data_type: string; required: boolean }>
-  >([]);
 
   const runAnalysis = useCallback(
     async (
@@ -50,9 +46,9 @@ export default function SelfAnalysisPage() {
       rememberAnalysis("self_analysis", analysis);
       if (analysis.domain_analysis?.domain) {
         setSelectedDomain(analysis.domain_analysis.domain);
-        if (analysis.domain_analysis.subcategory) {
-          setSelectedSubcategory(analysis.domain_analysis.subcategory);
-        }
+        const sub = analysis.domain_analysis.subcategory ?? "";
+        if (sub) setSelectedSubcategory(sub);
+        setStoredDomainSelection(dsId, analysis.domain_analysis.domain, sub);
       }
       setPhase("done");
     },
@@ -74,18 +70,17 @@ export default function SelfAnalysisPage() {
         setDomains(domRes.domains);
         rememberDataset(ds.id, ds.original_filename);
 
-        const metaDomain = (ds.metadata?.business_domain as string | undefined) || "";
-        const metaSub = (ds.metadata?.business_subcategory as string | undefined) || "";
-        if (metaDomain) setSelectedDomain(metaDomain);
-        if (metaSub) setSelectedSubcategory(metaSub);
+        const init = resolveInitialDomain(ds);
+        if (init.domain) setSelectedDomain(init.domain);
+        if (init.subcategory) setSelectedSubcategory(init.subcategory);
 
         await runAnalysis(
           datasetId,
           ds.original_filename,
-          metaDomain
+          init.domain
             ? {
-                business_domain: metaDomain,
-                business_subcategory: metaSub || undefined,
+                business_domain: init.domain,
+                business_subcategory: init.subcategory || undefined,
               }
             : undefined,
           ctrl.signal,
@@ -102,6 +97,8 @@ export default function SelfAnalysisPage() {
     if (!dataset) return;
     setSelectedDomain(nextDomain);
     setSelectedSubcategory(nextSub);
+    setStoredDomainSelection(dataset.id, nextDomain, nextSub);
+    setResult(null);
     try {
       await api.updateDatasetDomain(dataset.id, nextDomain, nextSub || undefined);
       await runAnalysis(dataset.id, dataset.original_filename, {
@@ -113,40 +110,23 @@ export default function SelfAnalysisPage() {
     }
   }
 
-  async function openMappingEditor() {
+  async function handleMappingSaved(_key: string, _dsId: string, overrides: Record<string, string | null>) {
     if (!dataset) return;
     try {
-      const res = await api.getDatasetMapping(dataset.id, selectedDomain || undefined);
-      setAvailableFields(res.available_fields);
-      const draft: Record<string, string | null> = {};
-      res.mapping.mappings.forEach((m) => {
-        draft[m.source_column] = m.canonical_field;
-      });
-      setMappingDraft(draft);
-      setShowMapping(true);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : (err as Error).message);
-    }
-  }
-
-  async function saveMappingAndRerun() {
-    if (!dataset) return;
-    try {
-      await api.updateDatasetMapping(dataset.id, mappingDraft, selectedDomain || undefined);
-      setShowMapping(false);
       await runAnalysis(dataset.id, dataset.original_filename, {
         business_domain: selectedDomain || undefined,
         business_subcategory: selectedSubcategory || undefined,
-        mapping_overrides: mappingDraft,
+        mapping_overrides: overrides,
       });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : (err as Error).message);
     }
   }
 
-  const activeDom = domains.find((d) => d.domain_id === selectedDomain);
-  const subs = activeDom?.subcategories ?? [];
-  const mappingItems: ColumnMappingItem[] = result?.domain_analysis?.mapping?.mappings ?? [];
+  const selfDomainData =
+    result?.domain_analysis && !("analysis_mode" in result.domain_analysis)
+      ? result.domain_analysis
+      : null;
 
   return (
     <div className="space-y-6">
@@ -206,98 +186,26 @@ export default function SelfAnalysisPage() {
 
       {result && (
         <>
-          {/* Industry Domain & Intelligent Mapping Controls */}
-          <Card eyebrow="Industry configuration" title="Business Domain & Column Mapping">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-              <label className="flex flex-col gap-1">
-                <span className="label">Business Domain</span>
-                <select
-                  className="input text-xs"
-                  value={selectedDomain}
-                  onChange={(e) => void applyDomainChange(e.target.value, "")}
-                >
-                  {domains.map((d) => (
-                    <option key={d.domain_id} value={d.domain_id}>
-                      {d.display_name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex flex-col gap-1">
-                <span className="label">Subcategory</span>
-                <select
-                  className="input text-xs"
-                  value={selectedSubcategory}
-                  disabled={subs.length === 0}
-                  onChange={(e) => void applyDomainChange(selectedDomain, e.target.value)}
-                >
-                  <option value="">All / General</option>
-                  {subs.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <div className="flex items-center gap-2">
-                <Button size="sm" onClick={() => void openMappingEditor()}>
-                  {result.domain_analysis?.mapping?.needs_confirmation
-                    ? "Review Ambiguous Mappings"
-                    : "Edit Column Mapping"}
-                </Button>
-              </div>
-            </div>
-
-            {showMapping && mappingItems.length > 0 && (
-              <div className="mt-4 pt-4 border-t border-line space-y-3">
-                <div className="text-xs text-ink-muted">
-                  Confirm or adjust how your uploaded columns map to {activeDom?.display_name ?? selectedDomain} financial fields:
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  {mappingItems.map((m) => (
-                    <div
-                      key={m.source_column}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-line bg-bg-soft p-2.5 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-mono text-ink truncate">{m.source_column}</div>
-                        <div className="text-[10px] text-ink-faint">
-                          {m.status} · {(m.confidence * 100).toFixed(0)}%
-                        </div>
-                      </div>
-                      <select
-                        className="input text-xs max-w-[210px]"
-                        value={mappingDraft[m.source_column] ?? ""}
-                        onChange={(e) =>
-                          setMappingDraft((prev) => ({
-                            ...prev,
-                            [m.source_column]: e.target.value || null,
-                          }))
-                        }
-                      >
-                        <option value="">— Unmapped —</option>
-                        {availableFields.map((f) => (
-                          <option key={f.field_id} value={f.field_id}>
-                            {f.display_name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button size="sm" variant="primary" onClick={() => void saveMappingAndRerun()}>
-                    Save Mappings &amp; Re-analyze
-                  </Button>
-                  <Button size="sm" onClick={() => setShowMapping(false)}>
-                    Cancel
-                  </Button>
-                </div>
-              </div>
-            )}
-          </Card>
+          <DomainSelectorCard
+            domains={domains}
+            selectedDomain={selectedDomain}
+            selectedSubcategory={selectedSubcategory}
+            onDomainChange={(dom, sub) => void applyDomainChange(dom, sub)}
+            detectDatasetId={datasetId}
+            mappingTargets={
+              dataset
+                ? [
+                    {
+                      key: "primary",
+                      label: dataset.original_filename,
+                      datasetId: dataset.id,
+                      needsConfirmation: selfDomainData?.mapping?.needs_confirmation,
+                    },
+                  ]
+                : []
+            }
+            onMappingSaved={(key, dsId, overrides) => void handleMappingSaved(key, dsId, overrides)}
+          />
 
           <SelfAnalysisView result={result} datasetId={datasetId} />
 

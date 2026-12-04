@@ -845,13 +845,40 @@ def _handle_merger_overview(query: ClassifiedQuery, ctx: ChatContext) -> Evidenc
         return _mode_mismatch(ChatIntent.MERGER_OVERVIEW, "merger analysis")
     ar = ctx.analysis_result
     scenario = ar.combined_scenario
-    if not scenario or not scenario.metrics:
+    da = ctx.domain_analysis or {}
+    m_rec = da.get("merger_recommendation") or {}
+    dom_rows = da.get("comparison_rows") or []
+
+    if (not scenario or not scenario.metrics) and not dom_rows:
         return _empty_bundle(
             ChatIntent.MERGER_OVERVIEW,
             "The combined scenario contains no metrics — verify both datasets have overlapping fields.",
         )
     evidence: List[ChatEvidence] = []
-    for m in scenario.metrics[:8]:
+    if m_rec.get("recommendation"):
+        evidence.append(
+            ChatEvidence(
+                label=f"Merger Recommendation ({da.get('domain_display_name', 'Domain')})",
+                display_value=f"{m_rec['recommendation']} (confidence: {m_rec.get('confidence', 'medium')})",
+                source="domain_intelligence.merger_recommendation",
+                status=AnswerClassification.CALCULATED,
+            )
+        )
+    for r in dom_rows:
+        if r.get("category") == "domain_kpi" and (r.get("primary_value") is not None or r.get("secondary_value") is not None):
+            pa = f"{r['primary_value']:,.2f}" if r.get("primary_value") is not None else "—"
+            pb = f"{r['secondary_value']:,.2f}" if r.get("secondary_value") is not None else "—"
+            evidence.append(
+                ChatEvidence(
+                    label=f"{r['display_name']} (A vs B)",
+                    display_value=f"{ctx.primary.display_name}: {pa} | {ctx.secondary.display_name if ctx.secondary else 'Company B'}: {pb}",
+                    source="domain_intelligence.comparison_rows",
+                    status=AnswerClassification.CALCULATED,
+                )
+            )
+            if len(evidence) >= 5:
+                break
+    for m in (scenario.metrics if scenario else [])[:6]:
         evidence.append(
             ChatEvidence(
                 label=m.display_name,
@@ -865,18 +892,27 @@ def _handle_merger_overview(query: ClassifiedQuery, ctx: ChatContext) -> Evidenc
                 status=AnswerClassification.SCENARIO,
             )
         )
-    return EvidenceBundle(
-        intent=ChatIntent.MERGER_OVERVIEW,
-        classification=AnswerClassification.SCENARIO,
-        confidence=ConfidenceLevel.MEDIUM,
-        headline=(
+    headline = (
+        f"[{da.get('domain_display_name', 'Financial')}] {m_rec.get('recommendation', 'Merger Overview')}: "
+        f"{m_rec.get('rationale', '')}"
+        if m_rec.get("recommendation")
+        else (
             f"Hypothetical combined scenario for "
             f"{ctx.primary.display_name} + "
             f"{ctx.secondary.display_name if ctx.secondary else 'the other company'}. "
             "Not a forecast."
-        ),
+        )
+    )
+    notes = list(scenario.caveats if scenario else [])
+    for qa in (da.get("key_questions_answered") or [])[:3]:
+        notes.append(f"{qa['question']} → {qa['answer']}")
+    return EvidenceBundle(
+        intent=ChatIntent.MERGER_OVERVIEW,
+        classification=AnswerClassification.SCENARIO,
+        confidence=ConfidenceLevel.MEDIUM,
+        headline=headline,
         evidence=evidence,
-        notes=list(scenario.caveats),
+        notes=notes,
         entity_hint=EntityRef.COMBINED,
     )
 
@@ -885,12 +921,57 @@ def _handle_merger_metric(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceB
     if ctx.analysis_mode != AnalysisMode.MERGER_PARTNERSHIP_ANALYSIS or not ctx.analysis_result:
         return _mode_mismatch(ChatIntent.MERGER_METRIC, "merger analysis")
     slots = query.slots
+    ar = ctx.analysis_result
+    da = ctx.domain_analysis or {}
+    q_text = query.normalized_text.lower()
+    comp_rows = da.get("comparison_rows") or []
+
+    def _matching_domain_rows() -> List[Dict[str, Any]]:
+        return [
+            r for r in comp_rows
+            if r.get("display_name") and any(
+                tok in q_text for tok in str(r["display_name"]).lower().split() if len(tok) > 3
+            )
+        ]
+
     if not slots.metric_ids:
+        dom_matches = _matching_domain_rows()
+        if dom_matches:
+            b_name = ctx.secondary.display_name if ctx.secondary else "Company B"
+            evidence = []
+            for r in dom_matches[:4]:
+                pa = r.get("primary_value") if r.get("primary_value") is not None else r.get("company_a_value")
+                pb = r.get("secondary_value") if r.get("secondary_value") is not None else r.get("company_b_value")
+                va = r.get("primary_display") or (f"{pa:,.2f}" if pa is not None else "—")
+                vb = r.get("secondary_display") or (f"{pb:,.2f}" if pb is not None else "—")
+                vc = r.get("combined_display") or (f"{r['combined_value']:,.2f}" if r.get("combined_value") is not None else "—")
+                evidence.append(
+                    ChatEvidence(
+                        label=f"{r['display_name']} [{da.get('domain_display_name', 'Domain')}]",
+                        value=r.get("combined_value"),
+                        display_value=f"{ctx.primary.display_name}: {va} | {b_name}: {vb} | Combined: {vc}",
+                        entity=EntityRef.COMBINED.value,
+                        source="domain_intelligence.merger",
+                        status=AnswerClassification.SCENARIO,
+                    )
+                )
+            return EvidenceBundle(
+                intent=ChatIntent.MERGER_METRIC,
+                classification=AnswerClassification.SCENARIO,
+                confidence=ConfidenceLevel.MEDIUM,
+                headline=(
+                    f"{dom_matches[0]['display_name']} across {ctx.primary.display_name}, "
+                    f"{b_name}, and combined {da.get('domain_display_name', '')} scenario."
+                ),
+                evidence=evidence,
+                notes=[
+                    "Domain-specific combined figures sum additive bases and recalculate ratios under SCENARIO provenance.",
+                ],
+            )
         return _handle_merger_overview(query, ctx)
     metric_id = _metric_id_from_value(slots.metric_ids[0])
     if metric_id is None:
         return _empty_bundle(ChatIntent.MERGER_METRIC, "Unrecognised metric.")
-    ar = ctx.analysis_result
     scenario_metric = _find(ar.combined_scenario.metrics if ar.combined_scenario else [], metric_id)
     a_metric = _find(ar.primary_entity.metrics if ar.primary_entity else [], metric_id)
     b_metric = _find(ar.secondary_entity.metrics if ar.secondary_entity else [], metric_id)
@@ -923,6 +1004,35 @@ def _handle_merger_metric(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceB
         )
 
     if not evidence:
+        dom_matches = _matching_domain_rows()
+        if dom_matches:
+            b_name = ctx.secondary.display_name if ctx.secondary else "Company B"
+            for r in dom_matches[:3]:
+                pa = r.get("primary_value") if r.get("primary_value") is not None else r.get("company_a_value")
+                pb = r.get("secondary_value") if r.get("secondary_value") is not None else r.get("company_b_value")
+                va = r.get("primary_display") or (f"{pa:,.2f}" if pa is not None else "—")
+                vb = r.get("secondary_display") or (f"{pb:,.2f}" if pb is not None else "—")
+                vc = r.get("combined_display") or (f"{r['combined_value']:,.2f}" if r.get("combined_value") is not None else "—")
+                evidence.append(
+                    ChatEvidence(
+                        label=f"{r['display_name']} [{da.get('domain_display_name', 'Domain')}]",
+                        value=r.get("combined_value"),
+                        display_value=f"{ctx.primary.display_name}: {va} | {b_name}: {vb} | Combined: {vc}",
+                        entity=EntityRef.COMBINED.value,
+                        source="domain_intelligence.merger",
+                        status=AnswerClassification.SCENARIO,
+                    )
+                )
+            return EvidenceBundle(
+                intent=ChatIntent.MERGER_METRIC,
+                classification=AnswerClassification.SCENARIO,
+                confidence=ConfidenceLevel.MEDIUM,
+                headline=f"{dom_matches[0]['display_name']} comparison across the two companies.",
+                evidence=evidence,
+                notes=[
+                    "Domain-specific combined figures sum additive bases and recalculate ratios under SCENARIO provenance.",
+                ],
+            )
         return _empty_bundle(
             ChatIntent.MERGER_METRIC,
             f"{METRIC_REGISTRY[metric_id].display_name} isn't available in either dataset.",
@@ -1041,29 +1151,71 @@ def _handle_competitor_comparison(query: ClassifiedQuery, ctx: ChatContext) -> E
     if ctx.analysis_mode != AnalysisMode.COMPETITOR_MARKET_BENCHMARK or not ctx.analysis_result:
         return _mode_mismatch(ChatIntent.COMPETITOR_COMPARISON, "competitor benchmark analysis")
     ar = ctx.analysis_result
+    da = ctx.domain_analysis or {}
+    dom_rows = da.get("domain_comparisons") or []
     metric_id = _metric_id_from_value(query.slots.metric_ids[0]) if query.slots.metric_ids else None
     rows: List[ComparisonRow] = list(ar.comparisons)
     if metric_id:
         rows = [r for r in rows if r.metric_id == metric_id]
-    if not rows:
+    if not rows and not dom_rows:
         return _empty_bundle(
             ChatIntent.COMPETITOR_COMPARISON,
             "No comparable metrics were found between the primary and competitor datasets.",
         )
-    focus = rows[0] if metric_id else rows[0]
-    evidence = _comparison_evidence(focus, ctx, include_market=False)
+
     all_metric_evidence: List[ChatEvidence] = []
-    for r in rows[:5]:
-        all_metric_evidence.extend(_comparison_evidence(r, ctx, include_market=False))
-    headline = _comparison_headline(focus, ctx)
+    if rows:
+        focus = rows[0]
+        evidence = _comparison_evidence(focus, ctx, include_market=False)
+        for r in rows[:4]:
+            all_metric_evidence.extend(_comparison_evidence(r, ctx, include_market=False))
+        headline = _comparison_headline(focus, ctx)
+        metric_hint = focus.metric_id.value
+    else:
+        evidence = []
+        headline = f"{da.get('domain_display_name', 'Domain')} Competitor Comparison"
+        metric_hint = None
+
+    # Append domain-specific KPI comparison rows
+    q_text = query.normalized_text.lower()
+    dom_kpis = [r for r in dom_rows if r.get("category") == "domain_kpi"]
+    # Prioritize matching KPI if user asked about e.g. construction cost / cost per sqft
+    matching_kpis = [
+        r for r in dom_kpis
+        if any(tok in q_text for tok in r["display_name"].lower().split() if len(tok) > 3)
+    ]
+    ordered_dom_kpis = matching_kpis + [r for r in dom_kpis if r not in matching_kpis]
+    for r in ordered_dom_kpis[:4]:
+        va = f"{r['primary_value']:,.2f}" if r.get("primary_value") is not None else "—"
+        vb = f"{r['competitor_value']:,.2f}" if r.get("competitor_value") is not None else "—"
+        gap = f" ({r['percentage_gap']:+.1f}%, {r['status']})" if r.get("percentage_gap") is not None else ""
+        all_metric_evidence.append(
+            ChatEvidence(
+                label=f"{r['display_name']} [{da.get('domain_display_name', 'Domain')}]",
+                value=r.get("primary_value"),
+                display_value=f"You: {va} vs {ctx.secondary.display_name if ctx.secondary else 'Competitor'}: {vb}{gap}",
+                source="domain_intelligence.benchmark",
+                status=AnswerClassification.CALCULATED,
+            )
+        )
+    if matching_kpis and not metric_id:
+        top_match = matching_kpis[0]
+        va = f"{top_match['primary_value']:,.2f}" if top_match.get("primary_value") is not None else "—"
+        vb = f"{top_match['competitor_value']:,.2f}" if top_match.get("competitor_value") is not None else "—"
+        headline = (
+            f"{top_match['display_name']}: {ctx.primary.display_name} {va} vs "
+            f"{ctx.secondary.display_name if ctx.secondary else 'Competitor'} {vb} ({top_match.get('status', 'na')})."
+        )
+
+    notes = [da.get("scope_disclaimer") or "Only the competitor dataset you uploaded informs this comparison."]
     return EvidenceBundle(
         intent=ChatIntent.COMPETITOR_COMPARISON,
         classification=AnswerClassification.CALCULATED,
         confidence=ConfidenceLevel.HIGH,
         headline=headline,
         evidence=all_metric_evidence if not metric_id else evidence,
-        notes=["Only the competitor dataset you uploaded informs this comparison."],
-        metric_hint=focus.metric_id.value,
+        notes=notes,
+        metric_hint=metric_hint,
         entity_hint=EntityRef.SECONDARY,
     )
 
@@ -1108,15 +1260,37 @@ def _handle_gaps(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceBundle:
     if ctx.analysis_mode != AnalysisMode.COMPETITOR_MARKET_BENCHMARK or not ctx.analysis_result:
         return _mode_mismatch(ChatIntent.GAP_ANALYSIS, "competitor benchmark analysis")
     ar = ctx.analysis_result
+    da = ctx.domain_analysis or {}
+    dom_gaps = da.get("domain_gaps") or []
     gaps = list(ar.gaps)
-    if not gaps:
+    if not gaps and not dom_gaps:
         return _empty_bundle(
             ChatIntent.GAP_ANALYSIS,
             "No behind-benchmark gaps were identified — the primary company is at "
             "or ahead of parity on the comparable metrics.",
         )
     evidence: List[ChatEvidence] = []
+    seen_labels = set()
+    for dg in dom_gaps[:5]:
+        if dg.get("category") == "domain_kpi":
+            lbl = f"{dg['display_name']} ({dg['priority']} priority)"
+            seen_labels.add(dg["display_name"].lower())
+            cur_v = f"{dg['current_value']:,.2f}" if dg.get("current_value") is not None else "—"
+            bm_v = f"{dg['benchmark_value']:,.2f}" if dg.get("benchmark_value") is not None else "—"
+            pct_v = f", gap: {dg['percentage_gap']:+.2f}%" if dg.get("percentage_gap") is not None else ""
+            evidence.append(
+                ChatEvidence(
+                    label=lbl,
+                    value=dg.get("percentage_gap"),
+                    display_value=f"You: {cur_v}, benchmark: {bm_v}{pct_v}",
+                    entity=EntityRef.PRIMARY.value,
+                    source="domain_intelligence.gaps",
+                    status=AnswerClassification.CALCULATED,
+                )
+            )
     for g in gaps[:6]:
+        if g.display_name.lower() in seen_labels:
+            continue
         unit = g.unit
         evidence.append(
             ChatEvidence(
@@ -1134,17 +1308,19 @@ def _handle_gaps(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceBundle:
                 status=AnswerClassification.CALCULATED,
             )
         )
-    high = [g for g in gaps if g.priority == Priority.HIGH]
+    total_gaps = max(len(gaps), len(dom_gaps))
+    high_count = sum(1 for g in gaps if g.priority == Priority.HIGH)
     headline = (
-        f"{len(gaps)} behind-benchmark gap(s); "
-        f"{len(high)} at high priority."
+        f"{total_gaps} behind-benchmark gap(s) in {da.get('domain_display_name', 'Financial')} analysis; "
+        f"{high_count} at high priority."
     )
     return EvidenceBundle(
         intent=ChatIntent.GAP_ANALYSIS,
         classification=AnswerClassification.CALCULATED,
         confidence=ConfidenceLevel.HIGH,
         headline=headline,
-        evidence=evidence,
+        evidence=evidence[:8],
+        notes=[da["scope_disclaimer"]] if da.get("scope_disclaimer") else [],
     )
 
 
@@ -1152,14 +1328,26 @@ def _handle_roadmap(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceBundle:
     if ctx.analysis_mode != AnalysisMode.COMPETITOR_MARKET_BENCHMARK or not ctx.analysis_result:
         return _mode_mismatch(ChatIntent.ROADMAP, "competitor benchmark analysis")
     ar = ctx.analysis_result
+    da = ctx.domain_analysis or {}
+    action_plan = da.get("action_plan") or {}
     gaps = [g for g in ar.gaps if g.near_term_target is not None]
-    if not gaps:
+    if not gaps and not any(action_plan.values()):
         return _empty_bundle(
             ChatIntent.ROADMAP,
             "There are no behind-benchmark gaps to build a roadmap from.",
         )
     evidence: List[ChatEvidence] = []
-    for g in gaps[:6]:
+    for tier_key, tier_lbl in (("high_priority", "HIGH"), ("medium_priority", "MEDIUM"), ("long_term_strategic", "LONG-TERM")):
+        for item in action_plan.get(tier_key, [])[:3]:
+            evidence.append(
+                ChatEvidence(
+                    label=f"[{tier_lbl}] {item['linked_gap_metric']}",
+                    display_value=item["action"],
+                    source="domain_intelligence.action_plan",
+                    status=AnswerClassification.CALCULATED,
+                )
+            )
+    for g in gaps[:4]:
         unit = g.unit
         near_target = _format_value(g.near_term_target, unit)
         long_target = _format_value(g.long_term_target, unit)
@@ -1182,10 +1370,10 @@ def _handle_roadmap(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceBundle:
         classification=AnswerClassification.CALCULATED,
         confidence=ConfidenceLevel.MEDIUM,
         headline=(
-            "Suggested near-term and long-term targets for each behind-benchmark gap. "
-            "These are analytical suggestions, not commitments."
+            f"Gap-linked strategic action plan for {da.get('domain_display_name', 'your business')}. "
+            "Targets are analytical suggestions derived from uploaded competitor benchmarks."
         ),
-        evidence=evidence,
+        evidence=evidence[:8],
     )
 
 
@@ -2163,9 +2351,19 @@ def _handle_domain_report(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceB
     da = ctx.domain_analysis
     report = (da or {}).get("analyst_report")
     if not report or not report.get("sections"):
-        return _empty_bundle(ChatIntent.DOMAIN_REPORT, "Full 10-section analyst report is unavailable.")
+        return _empty_bundle(ChatIntent.DOMAIN_REPORT, "Structured domain intelligence report is unavailable.")
 
-    lines: List[str] = [f"{report.get('domain_display_name', 'Financial')} — 10-Section Intelligence Report", ""]
+    section_count = len(report["sections"])
+    mode_label = {
+        AnalysisMode.SELF_ANALYSIS: "Self Analysis",
+        AnalysisMode.MERGER_PARTNERSHIP_ANALYSIS: "Merger & Partnership Analysis",
+        AnalysisMode.COMPETITOR_MARKET_BENCHMARK: "Competitor Benchmarking",
+    }.get(ctx.analysis_mode, "Financial Analysis")
+
+    lines: List[str] = [
+        f"{report.get('domain_display_name', 'Financial')} ({mode_label}) — {section_count}-Section Intelligence Report",
+        "",
+    ]
     for sec in report["sections"]:
         lines.append(f"{sec['number']}. {sec['title'].upper()}")
         if sec.get("summary"):
@@ -2186,6 +2384,6 @@ def _handle_domain_report(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceB
                 source="analyst_report",
                 status=AnswerClassification.CALCULATED,
             )
-            for s in report["sections"][:8]
+            for s in report["sections"][:9]
         ],
     )

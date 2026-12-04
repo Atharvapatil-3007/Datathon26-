@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import clsx from "clsx";
 import { Card } from "@/components/ui/Card";
@@ -6,10 +6,18 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { InlineDatasetInput } from "@/components/InlineDatasetInput";
 import { ErrorBanner, InfoBanner, ProgressLoader } from "@/components/ui/States";
+import { DomainSelectorCard, type MappingTarget } from "@/components/analysis/DomainSelectorCard";
 import { MergerAnalysisView } from "@/components/analysis/MergerAnalysisView";
+import { ChatPanel } from "@/components/chat/ChatPanel";
 import { api, ApiError } from "@/lib/api";
 import { rememberAnalysis, rememberDataset } from "@/lib/assistantContext";
-import type { AnalysisResult, DatasetSummary } from "@/lib/types";
+import { resolveInitialDomain, setStoredDomainSelection } from "@/lib/domainSelection";
+import type {
+  AnalysisResult,
+  BusinessDomainDescriptor,
+  DatasetSummary,
+  MergerDomainAnalysisPayload,
+} from "@/lib/types";
 
 const DEAL_TYPES = [
   {
@@ -35,6 +43,11 @@ export default function MergerAnalysisPage() {
   const [dataset, setDataset] = useState<DatasetSummary | null>(null);
   const [secondary, setSecondary] = useState<DatasetSummary | null>(null);
   const [dealType, setDealType] = useState<string>("merger");
+  const [domains, setDomains] = useState<BusinessDomainDescriptor[]>([]);
+  const [selectedDomain, setSelectedDomain] = useState<string>("");
+  const [selectedSubcategory, setSelectedSubcategory] = useState<string>("");
+  const [primaryOverrides, setPrimaryOverrides] = useState<Record<string, string | null> | undefined>(undefined);
+  const [secondaryOverrides, setSecondaryOverrides] = useState<Record<string, string | null> | undefined>(undefined);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
@@ -42,37 +55,114 @@ export default function MergerAnalysisPage() {
   useEffect(() => {
     if (!datasetId) return;
     const ctrl = new AbortController();
-    api
-      .getDataset(datasetId, ctrl.signal)
-      .then((ds) => {
+    Promise.all([
+      api.getDataset(datasetId, ctrl.signal),
+      api.getDomains(ctrl.signal).catch(() => ({ domains: [] })),
+    ])
+      .then(([ds, domRes]) => {
         setDataset(ds);
+        setDomains(domRes.domains);
         rememberDataset(ds.id, ds.original_filename);
+        const init = resolveInitialDomain(ds);
+        setSelectedDomain(init.domain || domRes.domains[0]?.domain_id || "general_business");
+        setSelectedSubcategory(init.subcategory);
       })
       .catch(() => undefined);
     return () => ctrl.abort();
   }, [datasetId]);
 
-  async function run() {
-    if (!secondary) return;
-    setRunning(true);
-    setError(null);
-    setResult(null);
-    try {
-      const r = await api.runMergerAnalysis({
-        primary_dataset_id: datasetId,
-        secondary_dataset_id: secondary.id,
-        deal_type: dealType,
-        primary_display_name: dataset?.original_filename,
-        secondary_display_name: secondary.original_filename,
-      });
-      setResult(r);
-      rememberAnalysis("merger_partnership_analysis", r);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : (err as Error).message);
-    } finally {
-      setRunning(false);
+  const executeMerger = useCallback(
+    async (
+      domOverride?: string,
+      subOverride?: string,
+      pOver?: Record<string, string | null>,
+      sOver?: Record<string, string | null>,
+    ) => {
+      if (!secondary) return;
+      const effDom = domOverride ?? selectedDomain;
+      const effSub = subOverride ?? selectedSubcategory;
+      setRunning(true);
+      setError(null);
+      setResult(null);
+      try {
+        const r = await api.runMergerAnalysis({
+          primary_dataset_id: datasetId,
+          secondary_dataset_id: secondary.id,
+          deal_type: dealType,
+          primary_display_name: dataset?.original_filename,
+          secondary_display_name: secondary.original_filename,
+          business_domain: effDom || undefined,
+          business_subcategory: effSub || undefined,
+          primary_mapping_overrides: pOver ?? primaryOverrides,
+          secondary_mapping_overrides: sOver ?? secondaryOverrides,
+        });
+        setResult(r);
+        rememberAnalysis("merger_partnership_analysis", r);
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : (err as Error).message);
+      } finally {
+        setRunning(false);
+      }
+    },
+    [datasetId, dataset, secondary, dealType, selectedDomain, selectedSubcategory, primaryOverrides, secondaryOverrides],
+  );
+
+  function handleDomainChange(nextDom: string, nextSub: string) {
+    setSelectedDomain(nextDom);
+    setSelectedSubcategory(nextSub);
+    setStoredDomainSelection(datasetId, nextDom, nextSub);
+    // Invalidate stale mappings & cached analysis when domain changes
+    setPrimaryOverrides(undefined);
+    setSecondaryOverrides(undefined);
+    if (datasetId && nextDom) {
+      void api.updateDatasetDomain(datasetId, nextDom, nextSub || undefined).catch(() => undefined);
+    }
+    if (result && secondary) {
+      void executeMerger(nextDom, nextSub, undefined, undefined);
+    } else {
+      setResult(null);
     }
   }
+
+  function handleMappingSaved(targetKey: string, _dsId: string, overrides: Record<string, string | null>) {
+    if (targetKey === "primary") {
+      setPrimaryOverrides(overrides);
+      if (result && secondary) void executeMerger(undefined, undefined, overrides, secondaryOverrides);
+    } else {
+      setSecondaryOverrides(overrides);
+      if (result && secondary) void executeMerger(undefined, undefined, primaryOverrides, overrides);
+    }
+  }
+
+  const mergerDomain =
+    result?.domain_analysis &&
+    "analysis_mode" in result.domain_analysis &&
+    result.domain_analysis.analysis_mode === "merger_partnership_analysis"
+      ? (result.domain_analysis as MergerDomainAnalysisPayload)
+      : null;
+
+  const mappingTargets: MappingTarget[] = [
+    ...(dataset
+      ? [
+          {
+            key: "primary",
+            label: "Company A",
+            datasetId: dataset.id,
+            needsConfirmation: mergerDomain?.mapping?.needs_confirmation,
+          },
+        ]
+      : []),
+    ...(secondary
+      ? [
+          {
+            key: "secondary",
+            label: "Company B",
+            datasetId: secondary.id,
+            needsConfirmation: mergerDomain?.secondary_mapping?.needs_confirmation,
+          },
+        ]
+      : []),
+  ];
 
   return (
     <div className="space-y-6">
@@ -99,6 +189,20 @@ export default function MergerAnalysisPage() {
           </Link>
         }
       />
+
+      {!running && (
+        <DomainSelectorCard
+          domains={domains}
+          selectedDomain={selectedDomain}
+          selectedSubcategory={selectedSubcategory}
+          onDomainChange={handleDomainChange}
+          detectDatasetId={datasetId}
+          mappingTargets={mappingTargets}
+          onMappingSaved={handleMappingSaved}
+          eyebrow="Industry intelligence"
+          title="Business Domain & Column Mapping (Applied to Company A & B)"
+        />
+      )}
 
       {!result && !running && (
         <Card
@@ -143,7 +247,7 @@ export default function MergerAnalysisPage() {
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-line">
               <Button
                 variant="primary"
-                onClick={run}
+                onClick={() => void executeMerger()}
                 disabled={!secondary}
                 loading={running}
               >
@@ -174,7 +278,17 @@ export default function MergerAnalysisPage() {
       )}
 
       {result && (
-        <MergerAnalysisView result={result} onReset={() => setResult(null)} />
+        <>
+          <MergerAnalysisView result={result} onReset={() => setResult(null)} />
+          <ChatPanel
+            datasetId={datasetId}
+            datasetName={dataset?.original_filename}
+            analysisMode="merger_partnership_analysis"
+            businessDomain={selectedDomain || undefined}
+            secondaryDatasetId={secondary?.id ?? result.secondary_entity?.entity_id}
+            secondaryDatasetName={secondary?.original_filename ?? result.secondary_entity?.display_name}
+          />
+        </>
       )}
     </div>
   );

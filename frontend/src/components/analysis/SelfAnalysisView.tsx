@@ -615,7 +615,7 @@ export function SelfAnalysisView({
         recommendations={result.recommendations}
       />
 
-      {result.domain_analysis && (
+      {result.domain_analysis && "industry_kpis" in result.domain_analysis && (
         <DomainIntelligenceSection
           datasetId={datasetId ?? result.primary_entity?.entity_id}
           domainData={result.domain_analysis}

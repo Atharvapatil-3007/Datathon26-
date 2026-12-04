@@ -31,8 +31,10 @@ import {
   InsightsCard,
   SwotBoard,
 } from "./_shared";
+import { BenchmarkDomainSection } from "./BenchmarkDomainSection";
 import type {
   AnalysisResult,
+  BenchmarkDomainAnalysisPayload,
   ComparisonRow,
   GapItem,
 } from "@/lib/types";
@@ -47,6 +49,12 @@ export function BenchmarkAnalysisView({
   const primaryName = result.primary_entity?.display_name ?? "Your company";
   const competitorName = result.secondary_entity?.display_name ?? "Competitor";
   const marketName = result.market_entity?.display_name;
+  const benchmarkDomain =
+    result.domain_analysis &&
+    "analysis_mode" in result.domain_analysis &&
+    result.domain_analysis.analysis_mode === "competitor_market_benchmark"
+      ? (result.domain_analysis as BenchmarkDomainAnalysisPayload)
+      : null;
 
   const aheadCount = result.comparisons.filter((c) => c.status === "ahead").length;
   const behindCount = result.comparisons.filter((c) => c.status === "behind").length;
@@ -116,14 +124,28 @@ export function BenchmarkAnalysisView({
         eyebrow="Executive summary"
         title="Benchmark narrative"
         action={
-          <Button size="sm" onClick={onReset}>
-            Change inputs
-          </Button>
+          <div className="flex items-center gap-2">
+            {benchmarkDomain && (
+              <span className="chip text-[11px] font-medium text-brand border-brand-muted/60 bg-brand-soft">
+                Domain: {benchmarkDomain.domain_display_name}
+              </span>
+            )}
+            <Button size="sm" onClick={onReset}>
+              Change inputs
+            </Button>
+          </div>
         }
       >
         <p className="text-sm text-ink-muted leading-relaxed text-pretty">
           {result.summary_text || "Summary unavailable."}
         </p>
+        {result.warnings.length > 0 && (
+          <ul className="mt-3 space-y-1 text-xs text-warn">
+            {result.warnings.slice(0, 4).map((w) => (
+              <li key={w}>· {w}</li>
+            ))}
+          </ul>
+        )}
       </Card>
 
       <BenchmarkHero
@@ -318,6 +340,15 @@ export function BenchmarkAnalysisView({
         insights={result.insights}
         recommendations={result.recommendations}
       />
+
+      {benchmarkDomain && (
+        <BenchmarkDomainSection
+          domainData={benchmarkDomain}
+          primaryName={primaryName}
+          competitorName={competitorName}
+          marketName={marketName}
+        />
+      )}
 
       {result.confidence && (
         <ConfidenceFooter

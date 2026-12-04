@@ -20,7 +20,14 @@ from app.analysis.profitability_analyzer import analyze_profitability
 from app.analysis.recommendation_engine import generate_domain_recommendations
 from app.analysis.risk_analyzer import assess_risks
 from app.analysis.scenario_engine import default_scenarios_for_domain
-from app.analysis.types import HealthScore
+from app.analysis.types import (
+    HealthScore,
+    LabeledMetric,
+    MetricDirection,
+    MetricId,
+    MetricStatus,
+    MetricUnit,
+)
 
 
 def compute_revenue_growth(
@@ -225,6 +232,34 @@ def finalize_domain_result(
         ],
     )
 
+    labeled: List[LabeledMetric] = []
+    metric_pairs: List[Tuple[MetricId, str, Optional[float], MetricUnit, MetricStatus, MetricDirection]] = [
+        (MetricId.REVENUE, "Revenue", revenue, MetricUnit.CURRENCY, MetricStatus.REPORTED if "revenue" in v else MetricStatus.CALCULATED, MetricDirection.HIGHER_BETTER),
+        (MetricId.COGS, "Direct Costs", direct_costs, MetricUnit.CURRENCY, MetricStatus.REPORTED if "cogs" in v else MetricStatus.CALCULATED, MetricDirection.LOWER_BETTER),
+        (MetricId.EXPENSES_TOTAL, "Total Expenses", total_expenses, MetricUnit.CURRENCY, MetricStatus.REPORTED if "total_expenses" in v else MetricStatus.CALCULATED, MetricDirection.LOWER_BETTER),
+        (MetricId.GROSS_PROFIT, "Gross Profit", profitability.gross_profit, MetricUnit.CURRENCY, MetricStatus.REPORTED if "gross_profit" in v else MetricStatus.CALCULATED, MetricDirection.HIGHER_BETTER),
+        (MetricId.NET_PROFIT, "Net Profit", profitability.net_profit, MetricUnit.CURRENCY, MetricStatus.REPORTED if "net_profit" in v else MetricStatus.CALCULATED, MetricDirection.HIGHER_BETTER),
+        (MetricId.CASH, "Cash", safe_float(v.get("cash")), MetricUnit.CURRENCY, MetricStatus.REPORTED, MetricDirection.HIGHER_BETTER),
+        (MetricId.DEBT, "Total Debt", safe_float(v.get("debt")), MetricUnit.CURRENCY, MetricStatus.REPORTED, MetricDirection.LOWER_BETTER),
+        (MetricId.EQUITY, "Equity", safe_float(v.get("equity")), MetricUnit.CURRENCY, MetricStatus.REPORTED, MetricDirection.HIGHER_BETTER),
+        (MetricId.ASSETS, "Total Assets", safe_float(v.get("assets")), MetricUnit.CURRENCY, MetricStatus.REPORTED, MetricDirection.HIGHER_BETTER),
+        (MetricId.LIABILITIES, "Total Liabilities", safe_float(v.get("liabilities")), MetricUnit.CURRENCY, MetricStatus.REPORTED, MetricDirection.LOWER_BETTER),
+        (MetricId.CASH_FLOW_OPERATIONS, "Operating Cash Flow", safe_float(v.get("operating_cash_flow")), MetricUnit.CURRENCY, MetricStatus.REPORTED, MetricDirection.HIGHER_BETTER),
+    ]
+    for mid, dname, val, unit, st, drc in metric_pairs:
+        if val is not None:
+            labeled.append(
+                LabeledMetric(
+                    metric_id=mid,
+                    display_name=dname,
+                    value=val,
+                    unit=unit,
+                    status=st,
+                    direction=drc,
+                    source_columns=list(extraction.source_columns.get(mid.value, [])),
+                )
+            )
+
     all_evidence = list(extraction.evidence) + profitability.evidence + industry_kpis
     return DomainAnalysisResult(
         domain=domain,
@@ -246,6 +281,7 @@ def finalize_domain_result(
         weaknesses=weaknesses,
         analyst_report=report,
         evidence=all_evidence,
+        labeled_metrics=labeled,
         health_score=health,
         warnings=extraction.validation_warnings,
     )

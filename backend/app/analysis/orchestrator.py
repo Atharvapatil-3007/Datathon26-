@@ -41,6 +41,10 @@ def run_merger(
     deal_type: Optional[str] = None,
     primary_display_name: Optional[str] = None,
     secondary_display_name: Optional[str] = None,
+    business_domain: Optional[str] = None,
+    business_subcategory: Optional[str] = None,
+    primary_mapping_overrides: Optional[dict] = None,
+    secondary_mapping_overrides: Optional[dict] = None,
 ) -> AnalysisResult:
     return run_merger_analysis(
         primary_dataset_id,
@@ -48,6 +52,10 @@ def run_merger(
         deal_type=deal_type,
         primary_display_name=primary_display_name,
         secondary_display_name=secondary_display_name,
+        business_domain=business_domain,
+        business_subcategory=business_subcategory,
+        primary_mapping_overrides=primary_mapping_overrides,
+        secondary_mapping_overrides=secondary_mapping_overrides,
     )
 
 
@@ -59,6 +67,12 @@ def run_benchmark(
     primary_display_name: Optional[str] = None,
     competitor_display_name: Optional[str] = None,
     market_display_name: Optional[str] = None,
+    business_domain: Optional[str] = None,
+    business_subcategory: Optional[str] = None,
+    primary_mapping_overrides: Optional[dict] = None,
+    competitor_mapping_overrides: Optional[dict] = None,
+    market_mapping_overrides: Optional[dict] = None,
+    additional_competitor_dataset_ids: Optional[list[str]] = None,
 ) -> AnalysisResult:
     return run_benchmark_analysis(
         primary_dataset_id,
@@ -67,6 +81,12 @@ def run_benchmark(
         primary_display_name=primary_display_name,
         competitor_display_name=competitor_display_name,
         market_display_name=market_display_name,
+        business_domain=business_domain,
+        business_subcategory=business_subcategory,
+        primary_mapping_overrides=primary_mapping_overrides,
+        competitor_mapping_overrides=competitor_mapping_overrides,
+        market_mapping_overrides=market_mapping_overrides,
+        additional_competitor_dataset_ids=additional_competitor_dataset_ids,
     )
 
 
@@ -111,7 +131,14 @@ def run_by_mode(mode: str, payload: dict) -> AnalysisResult:
         raise AnalysisNotSupportedError(f"Unknown analysis mode: {mode}") from exc
 
     if enum_mode == AnalysisMode.SELF_ANALYSIS:
-        return run_self(payload["dataset_id"], payload.get("display_name"))
+        return run_self(
+            payload["dataset_id"],
+            payload.get("display_name"),
+            business_domain=payload.get("business_domain"),
+            business_subcategory=payload.get("business_subcategory"),
+            mapping_overrides=payload.get("mapping_overrides"),
+            investment_params=payload.get("investment_params"),
+        )
     if enum_mode == AnalysisMode.MERGER_PARTNERSHIP_ANALYSIS:
         return run_merger(
             payload["primary_dataset_id"],
@@ -119,6 +146,10 @@ def run_by_mode(mode: str, payload: dict) -> AnalysisResult:
             deal_type=payload.get("deal_type"),
             primary_display_name=payload.get("primary_display_name"),
             secondary_display_name=payload.get("secondary_display_name"),
+            business_domain=payload.get("business_domain"),
+            business_subcategory=payload.get("business_subcategory"),
+            primary_mapping_overrides=payload.get("primary_mapping_overrides"),
+            secondary_mapping_overrides=payload.get("secondary_mapping_overrides"),
         )
     if enum_mode == AnalysisMode.COMPETITOR_MARKET_BENCHMARK:
         return run_benchmark(
@@ -128,5 +159,11 @@ def run_by_mode(mode: str, payload: dict) -> AnalysisResult:
             primary_display_name=payload.get("primary_display_name"),
             competitor_display_name=payload.get("competitor_display_name"),
             market_display_name=payload.get("market_display_name"),
+            business_domain=payload.get("business_domain"),
+            business_subcategory=payload.get("business_subcategory"),
+            primary_mapping_overrides=payload.get("primary_mapping_overrides"),
+            competitor_mapping_overrides=payload.get("competitor_mapping_overrides"),
+            market_mapping_overrides=payload.get("market_mapping_overrides"),
+            additional_competitor_dataset_ids=payload.get("additional_competitor_dataset_ids"),
         )
     raise AnalysisNotSupportedError(f"Unsupported mode: {mode}")  # pragma: no cover

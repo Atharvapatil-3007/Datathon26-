@@ -154,8 +154,8 @@ _MERGER_COMPAT = re.compile(
 )
 
 _MERGER_HINTS = re.compile(
-    r"\b(merger|acquisition|acquire|acquiring|combined|consolidat(e|ed|ion)|"
-    r"post[- ]merger|merged\s+entity|partnership)\b",
+    r"\b(merger|merge|merging|acquisition|acquire|acquiring|combined|combining|consolidat(e|ed|ion)|"
+    r"post[- ]merger|merged\s+entity|partnership|land\s+bank|financially\s+beneficial)\b",
     re.IGNORECASE,
 )
 
@@ -223,8 +223,8 @@ _COST_ANALYSIS_PATTERNS = re.compile(
 )
 
 _DOMAIN_REPORT_PATTERNS = re.compile(
-    r"\b(full\s+(financial\s+)?analysis|analyst\s+report|10[- ]section|detailed\s+report|"
-    r"industry[- ]specific\s+analysis)\b",
+    r"\b(full\s+(financial\s+|merger\s+|benchmark\s+)?analysis|analyst\s+report|"
+    r"(9|10)[- ]section|detailed\s+report|industry[- ]specific\s+analysis)\b",
     re.IGNORECASE,
 )
 
@@ -371,11 +371,16 @@ def _pick_intent(
         return ChatIntent.SCENARIO_ANALYSIS
     if _INVESTMENT_DECISION_PATTERNS.search(normalized) and analysis_mode != "merger_partnership_analysis":
         return ChatIntent.INVESTMENT_DECISION
-    if _PROJECT_PERF_PATTERNS.search(normalized):
+    if _PROJECT_PERF_PATTERNS.search(normalized) and not (
+        analysis_mode == "competitor_market_benchmark" and _COMPETITOR_HINTS.search(normalized)
+    ):
         return ChatIntent.PROJECT_PERFORMANCE
     if _CASH_FLOW_PATTERNS.search(normalized) and not slots.metric_ids:
         return ChatIntent.CASH_FLOW_ANALYSIS
-    if _COST_ANALYSIS_PATTERNS.search(normalized):
+    if _COST_ANALYSIS_PATTERNS.search(normalized) and not (
+        (analysis_mode == "competitor_market_benchmark" and _COMPETITOR_HINTS.search(normalized))
+        or (analysis_mode == "merger_partnership_analysis" and _MERGER_HINTS.search(normalized))
+    ):
         return ChatIntent.COST_ANALYSIS
 
     # Roadmap / gap have to beat generic comparisons

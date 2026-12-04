@@ -111,6 +111,13 @@ class MergerAnalysisRequest(BaseModel):
     deal_type: Optional[Literal["merger", "acquisition", "partnership"]] = None
     primary_display_name: Optional[str] = Field(default=None, max_length=200)
     secondary_display_name: Optional[str] = Field(default=None, max_length=200)
+    business_domain: Optional[str] = Field(
+        default=None,
+        description="Selected business domain applied uniformly to both companies",
+    )
+    business_subcategory: Optional[str] = Field(default=None)
+    primary_mapping_overrides: Optional[Dict[str, Optional[str]]] = Field(default=None)
+    secondary_mapping_overrides: Optional[Dict[str, Optional[str]]] = Field(default=None)
 
 
 class BenchmarkAnalysisRequest(BaseModel):
@@ -125,6 +132,18 @@ class BenchmarkAnalysisRequest(BaseModel):
     primary_display_name: Optional[str] = Field(default=None, max_length=200)
     competitor_display_name: Optional[str] = Field(default=None, max_length=200)
     market_display_name: Optional[str] = Field(default=None, max_length=200)
+    business_domain: Optional[str] = Field(
+        default=None,
+        description="Selected business domain applied uniformly across company and competitor datasets",
+    )
+    business_subcategory: Optional[str] = Field(default=None)
+    primary_mapping_overrides: Optional[Dict[str, Optional[str]]] = Field(default=None)
+    competitor_mapping_overrides: Optional[Dict[str, Optional[str]]] = Field(default=None)
+    market_mapping_overrides: Optional[Dict[str, Optional[str]]] = Field(default=None)
+    additional_competitor_dataset_ids: Optional[List[str]] = Field(
+        default=None,
+        description="Optional extra competitor dataset IDs for multi-peer benchmarking",
+    )
 
 
 # ============================================================================
@@ -422,6 +441,7 @@ async def analyze_merger(
         primary=payload.primary_dataset_id,
         secondary=payload.secondary_dataset_id,
         deal_type=payload.deal_type,
+        business_domain=payload.business_domain,
     )
     result = await run_in_threadpool(
         run_merger_analysis,
@@ -431,6 +451,10 @@ async def analyze_merger(
         primary_display_name=payload.primary_display_name,
         secondary_display_name=payload.secondary_display_name,
         user_id=user_id,
+        business_domain=payload.business_domain,
+        business_subcategory=payload.business_subcategory,
+        primary_mapping_overrides=payload.primary_mapping_overrides,
+        secondary_mapping_overrides=payload.secondary_mapping_overrides,
     )
     return result.to_dict()
 
@@ -452,6 +476,7 @@ async def analyze_benchmark(
         primary=payload.primary_dataset_id,
         competitor=payload.competitor_dataset_id,
         market=payload.market_dataset_id,
+        business_domain=payload.business_domain,
     )
     result = await run_in_threadpool(
         run_benchmark_analysis,
@@ -462,5 +487,11 @@ async def analyze_benchmark(
         competitor_display_name=payload.competitor_display_name,
         market_display_name=payload.market_display_name,
         user_id=user_id,
+        business_domain=payload.business_domain,
+        business_subcategory=payload.business_subcategory,
+        primary_mapping_overrides=payload.primary_mapping_overrides,
+        competitor_mapping_overrides=payload.competitor_mapping_overrides,
+        market_mapping_overrides=payload.market_mapping_overrides,
+        additional_competitor_dataset_ids=payload.additional_competitor_dataset_ids,
     )
     return result.to_dict()

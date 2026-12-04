@@ -10,6 +10,7 @@ import { BRAND } from "@/config/brand";
 import { api, ApiError } from "@/lib/api";
 import { fmtBytes } from "@/lib/format";
 import { rememberDataset } from "@/lib/assistantContext";
+import { setStoredDomainSelection } from "@/lib/domainSelection";
 import type { BusinessDomainDescriptor, HealthResponse } from "@/lib/types";
 
 const ACCEPTED_LABELS = [
@@ -118,6 +119,9 @@ export default function UploadPage() {
       });
       setStage(STAGES.length - 1);
       rememberDataset(result.dataset_id, result.filename);
+      if (businessDomain) {
+        setStoredDomainSelection(result.dataset_id, businessDomain, businessSubcategory);
+      }
       setTimeout(() => navigate(`/datasets/${result.dataset_id}`), 350);
     } catch (err) {
       if (err instanceof ApiError) {

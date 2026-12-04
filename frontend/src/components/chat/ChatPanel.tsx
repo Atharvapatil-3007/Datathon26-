@@ -148,6 +148,7 @@ export function ChatPanel({
     analysisMode,
     secondaryDatasetId,
     marketDatasetId,
+    businessDomain,
     messages.length,
   ]);
 

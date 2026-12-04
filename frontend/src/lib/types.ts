@@ -515,7 +515,11 @@ export interface AnalysisResult {
   summary_text: string;
   warnings: string[];
   confidence: AnalysisConfidence | null;
-  domain_analysis?: DomainAnalysisPayload | null;
+  domain_analysis?:
+    | DomainAnalysisPayload
+    | MergerDomainAnalysisPayload
+    | BenchmarkDomainAnalysisPayload
+    | null;
   metadata: {
     version: string;
     generated_at: string;
@@ -665,6 +669,211 @@ export interface DomainAnalysisPayload {
   warnings: string[];
 }
 
+export interface DomainEntityProfile {
+  display_name: string;
+  domain?: string;
+  domain_display_name?: string;
+  subcategory?: string | null;
+  reporting_period?: string | null;
+  mapped_fields_count?: number;
+  health_score: number | null;
+  health_grade: string | null;
+  revenue: number | null;
+  net_profit: number | null;
+  gross_margin_pct: number | null;
+  net_margin_pct: number | null;
+  roi_pct: number | null;
+  operating_cash_flow: number | null;
+  cash: number | null;
+  debt: number | null;
+  equity?: number | null;
+  debt_to_equity?: number | null;
+  entity_count?: number;
+  project_count?: number;
+  top_entity?: string | null;
+  most_profitable_entity?: string | null;
+  loss_making_entities?: string[];
+  high_overrun_entities?: string[];
+  risk_level: string | null;
+  strengths?: string[];
+  weaknesses?: string[];
+  key_kpis?: MetricEvidenceItem[];
+  industry_kpis?: MetricEvidenceItem[];
+}
+
+export interface MergerDomainComparisonRow {
+  metric_id: string;
+  display_name: string;
+  category: "financial" | "cost" | "cash_flow" | "domain_kpi";
+  unit: string;
+  direction: MetricDirection | "neutral";
+  primary_value: number | null;
+  primary_display?: string;
+  secondary_value: number | null;
+  secondary_display?: string;
+  combined_value: number | null;
+  combined_display?: string;
+  primary_status: string;
+  secondary_status: string;
+  combined_status: string;
+  leader?: string;
+  winner: "primary" | "secondary" | "tie" | "na";
+}
+
+export interface MergerRecommendationPayload {
+  recommendation:
+    | "STRONG MERGER POTENTIAL"
+    | "MERGER WITH CAUTION"
+    | "PARTNERSHIP PREFERRED"
+    | "NOT RECOMMENDED"
+    | "INSUFFICIENT DATA";
+  confidence: string;
+  rationale: string;
+  supporting_evidence: string[];
+  financial_feasibility?: {
+    combined_net_margin_pct: number | null;
+    combined_debt_to_equity: number | null;
+    combined_roi_pct: number | null;
+    combined_operating_cash_flow?: number | null;
+    solvency_status: string;
+  };
+  key_questions_answered?: Array<{ question: string; answer: string }>;
+  high_risk_count: number;
+  material_synergy_count: number;
+  missing_data: string[];
+  conditions: string[];
+}
+
+export interface MergerDomainAnalysisPayload {
+  analysis_mode: "merger_partnership_analysis";
+  domain: string;
+  domain_display_name: string;
+  subcategory: string | null;
+  deal_type: string;
+  company_a_profile: DomainEntityProfile;
+  company_b_profile: DomainEntityProfile;
+  primary_profile?: DomainEntityProfile;
+  secondary_profile?: DomainEntityProfile;
+  mapping: ColumnMappingResult;
+  secondary_mapping: ColumnMappingResult;
+  domain_kpi_comparisons?: MergerDomainComparisonRow[];
+  comparison_rows: MergerDomainComparisonRow[];
+  synergies: SynergyItem[];
+  risks: RiskItem[];
+  merger_recommendation: MergerRecommendationPayload;
+  key_questions_answered: Array<{ question: string; answer: string }>;
+  analyst_report: {
+    domain: string;
+    domain_display_name: string;
+    subcategory: string | null;
+    sections: AnalystReportSection[];
+  } | null;
+  missing_metrics?: string[];
+  warnings: string[];
+}
+
+export interface BenchmarkDomainComparisonRow {
+  metric_id: string;
+  display_name: string;
+  category: "financial" | "cost" | "cash_flow" | "domain_kpi";
+  unit: string;
+  direction: MetricDirection | "neutral";
+  importance?: string;
+  priority?: AnalysisPriority;
+  primary_value: number | null;
+  primary_display?: string;
+  primary_status?: string;
+  competitor_value: number | null;
+  competitor_display?: string;
+  competitor_status?: string;
+  peer_average: number | null;
+  market_value: number | null;
+  market_display?: string | null;
+  extra_competitors?: Record<string, string>;
+  peer_values: Record<string, number | null>;
+  absolute_gap: number | null;
+  percentage_gap: number | null;
+  status: ComparisonStatus;
+}
+
+export interface ActionPlanItem {
+  linked_gap_metric: string;
+  metric_id: string;
+  title?: string;
+  linked_gap_detail?: string;
+  current_value?: number | null;
+  benchmark_value?: number | null;
+  near_term_target?: number | null;
+  percentage_gap?: number | null;
+  priority: string;
+  action: string;
+}
+
+export interface BenchmarkDomainAnalysisPayload {
+  analysis_mode: "competitor_market_benchmark";
+  domain: string;
+  domain_display_name: string;
+  subcategory: string | null;
+  business_profile: DomainEntityProfile;
+  competitor_profile: DomainEntityProfile;
+  extra_competitor_profiles?: DomainEntityProfile[];
+  primary_profile?: DomainEntityProfile;
+  competitor_profiles: DomainEntityProfile[];
+  market_profile?: DomainEntityProfile | null;
+  mapping: ColumnMappingResult;
+  competitor_mapping: ColumnMappingResult;
+  domain_comparisons: BenchmarkDomainComparisonRow[];
+  domain_gaps: Array<{
+    metric_id: string;
+    display_name: string;
+    category: string;
+    unit: string;
+    direction: MetricDirection | "neutral";
+    current_value: number | null;
+    benchmark_value: number | null;
+    absolute_gap: number | null;
+    percentage_gap: number | null;
+    near_term_target: number | null;
+    long_term_target: number | null;
+    priority: AnalysisPriority;
+    importance: string;
+  }>;
+  performance_gaps?: {
+    ahead_count: number;
+    behind_count: number;
+    ahead_areas: BenchmarkDomainComparisonRow[];
+    behind_areas: BenchmarkDomainComparisonRow[];
+    cost_inefficiencies: string[];
+    profitability_gaps: string[];
+    operational_weaknesses: string[];
+    missing_metrics: string[];
+  };
+  competitive_advantages: string[];
+  areas_requiring_improvement: string[];
+  competitive_advantage_details?: {
+    strong_financial_areas: string[];
+    potential_advantages: string[];
+    areas_requiring_improvement: string[];
+    growth_opportunities: string[];
+    disclaimer: string;
+  };
+  action_plan: {
+    high_priority: ActionPlanItem[];
+    medium_priority: ActionPlanItem[];
+    long_term_strategic: ActionPlanItem[];
+  };
+  key_questions_answered: Array<{ question: string; answer: string }>;
+  scope_disclaimer: string;
+  analyst_report: {
+    domain: string;
+    domain_display_name: string;
+    subcategory: string | null;
+    sections: AnalystReportSection[];
+  } | null;
+  missing_metrics?: string[];
+  warnings: string[];
+}
+
 export interface AnalysisOption {
   mode: AnalysisMode;
   title: string;
@@ -770,6 +979,7 @@ export interface ChatContextInfo {
   secondary_dataset_name: string | null;
   market_dataset_id: string | null;
   market_dataset_name: string | null;
+  business_domain?: string | null;
 }
 
 export interface ChatResponse {

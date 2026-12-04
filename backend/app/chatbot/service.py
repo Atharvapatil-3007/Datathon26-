@@ -315,7 +315,13 @@ class ChatbotService:
         # 7. Render deterministic answer + optional LLM paraphrase.
         deterministic = answer_generator.render_answer(bundle)
         answer_text = llm_client.paraphrase(
-            deterministic, bundle.evidence, intent_label=classified.intent.value
+            deterministic,
+            bundle.evidence,
+            intent_label=classified.intent.value,
+            analysis_mode=ctx.analysis_mode.value,
+            business_domain=ctx.business_domain,
+            business_subcategory=ctx.business_subcategory,
+            domain_analysis=ctx.domain_analysis,
         )
 
         # 8. Update session slot memory + record the assistant message.

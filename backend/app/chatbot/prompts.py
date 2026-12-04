@@ -6,6 +6,8 @@ have a single place to change. No dataset values are hardcoded here.
 
 from __future__ import annotations
 
+from typing import Any, Dict, List, Optional
+
 
 # ---------------------------------------------------------------------------
 # Assistant identity — used if an LLM paraphraser is enabled.
@@ -178,3 +180,108 @@ OUT_OF_SCOPE_TERMS = (
     "leetcode",
     "algorithm question",
 )
+
+
+# ---------------------------------------------------------------------------
+# Mode + Domain Prompt Builder (for LLM interpretation across all 3 modes)
+# ---------------------------------------------------------------------------
+_MODE_PERSONA: Dict[str, str] = {
+    "self_analysis": (
+        "Act as a senior industry financial analyst evaluating a single business's "
+        "financial health, unit economics, profitability, liquidity, risks, and expansion capacity."
+    ),
+    "merger_partnership_analysis": (
+        "Act as a senior M&A financial analyst evaluating two businesses in this industry. "
+        "Never recommend a merger solely on higher revenue/profit; weigh margins, balance-sheet debt, "
+        "complementary strengths, operational synergies, and deal structure (merger vs partnership)."
+    ),
+    "competitor_market_benchmark": (
+        "Act as a senior competitive financial analyst benchmarking the user's business against "
+        "uploaded competitor dataset(s). Clearly distinguish uploaded competitor figures from verified external market benchmarks."
+    ),
+}
+
+_MODE_ANSWER_STRUCTURE: Dict[str, List[str]] = {
+    "self_analysis": [
+        "1. Business overview",
+        "2. Financial performance",
+        "3. Domain-specific KPIs",
+        "4. Profitability analysis",
+        "5. Risk identification",
+        "6. Opportunities",
+        "7. Investment and expansion suggestions",
+        "8. Actionable recommendations",
+    ],
+    "merger_partnership_analysis": [
+        "1. Company A overview",
+        "2. Company B overview",
+        "3. Financial comparison",
+        "4. Domain-specific comparison",
+        "5. Potential synergies",
+        "6. Merger risks",
+        "7. Financial feasibility",
+        "8. Merger or partnership recommendation",
+        "9. Supporting evidence",
+    ],
+    "competitor_market_benchmark": [
+        "1. Business overview",
+        "2. Competitor overview",
+        "3. Financial comparison",
+        "4. Domain-specific KPI comparison",
+        "5. Performance gaps",
+        "6. Competitive advantages",
+        "7. Areas requiring improvement",
+        "8. Strategic action plan",
+        "9. Supporting evidence",
+    ],
+}
+
+
+def build_domain_mode_prompt(
+    *,
+    analysis_mode: Optional[str],
+    business_domain: Optional[str],
+    business_subcategory: Optional[str] = None,
+    domain_analysis: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Build a structured system prompt injecting industry + analysis mode context."""
+    mode = analysis_mode or "self_analysis"
+    domain_display = (
+        (domain_analysis or {}).get("domain_display_name")
+        or business_domain
+        or "General Business"
+    )
+    persona = _MODE_PERSONA.get(mode, _MODE_PERSONA["self_analysis"])
+    structure = _MODE_ANSWER_STRUCTURE.get(mode, _MODE_ANSWER_STRUCTURE["self_analysis"])
+
+    lines = [
+        SYSTEM_PROMPT.strip(),
+        "",
+        f"Active Business Domain: {domain_display}"
+        + (f" ({business_subcategory})" if business_subcategory else ""),
+        f"Active Analysis Mode: {mode}",
+        f"Analyst Persona: {persona}",
+        "",
+        "Required Response Structure (when providing full or strategic analysis):",
+        *[f"  {s}" for s in structure],
+    ]
+
+    if domain_analysis:
+        if mode == "merger_partnership_analysis" and domain_analysis.get("merger_recommendation"):
+            rec = domain_analysis["merger_recommendation"]
+            lines.append("")
+            lines.append(
+                f"Verified Merger Recommendation: {rec.get('recommendation')} "
+                f"(Confidence: {rec.get('confidence', 'medium')})"
+            )
+            if rec.get("missing_data"):
+                lines.append("Missing Data: " + "; ".join(rec["missing_data"][:5]))
+        elif mode == "competitor_market_benchmark" and domain_analysis.get("scope_disclaimer"):
+            lines.append("")
+            lines.append(f"Scope Notice: {domain_analysis['scope_disclaimer']}")
+
+        warnings = domain_analysis.get("warnings") or []
+        if warnings:
+            lines.append("Warnings & Limitations: " + "; ".join(str(w) for w in warnings[:4]))
+
+    return "\n".join(lines)

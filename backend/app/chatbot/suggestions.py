@@ -42,26 +42,119 @@ def suggest_followups(ctx: ChatContext, last_intent: str, *, limit: int = 4) -> 
 # ---------------------------------------------------------------------------
 # Mode-specific starters
 # ---------------------------------------------------------------------------
+_DOMAIN_SELF_PROMPTS = {
+    "real_estate": [
+        "Should I invest in another construction project?",
+        "Which of my projects is generating the highest profit?",
+        "What happens if construction costs increase by 10%?",
+        "Is my construction cost too high?",
+        "Show me the full 10-section financial analysis",
+    ],
+    "retail": [
+        "Should I expand with another store?",
+        "Which store or product is most profitable?",
+        "What happens if direct costs increase by 10%?",
+        "Show me the full 10-section financial analysis",
+    ],
+    "manufacturing": [
+        "What is our plant utilization and unit cost trend?",
+        "Should we invest in adding production capacity?",
+        "Show me the full 10-section financial analysis",
+    ],
+    "it_services": [
+        "How healthy are our utilization rate and revenue per employee?",
+        "Should we expand headcount or delivery capacity?",
+        "Show me the full 10-section financial analysis",
+    ],
+    "healthcare": [
+        "How are bed occupancy and operating margins trending?",
+        "Is our clinical cost structure sustainable for expansion?",
+        "Show me the full 10-section financial analysis",
+    ],
+    "hospitality": [
+        "How are occupancy rate, ADR, and RevPAR performing?",
+        "Are we financially ready to expand rooms or properties?",
+        "Show me the full 10-section financial analysis",
+    ],
+    "trading": [
+        "How fast is our inventory turnover and working capital cycle?",
+        "Are supplier costs eroding our gross margin?",
+        "Show me the full 10-section financial analysis",
+    ],
+}
+
+_DOMAIN_MERGER_PROMPTS = {
+    "real_estate": [
+        "Is merging these two builders financially beneficial?",
+        "Can combining resources reduce construction costs?",
+        "Show me the full 9-section merger analysis",
+    ],
+    "retail": [
+        "Would combining store footprints improve gross margin and inventory efficiency?",
+        "Show me the full 9-section merger analysis",
+    ],
+    "manufacturing": [
+        "Can merging plants improve capacity utilization and procurement scale?",
+        "Show me the full 9-section merger analysis",
+    ],
+    "it_services": [
+        "Do these two IT firms have complementary delivery capacity and margins?",
+        "Show me the full 9-section merger analysis",
+    ],
+    "healthcare": [
+        "Would merging these facilities improve bed utilization and operating margin?",
+        "Show me the full 9-section merger analysis",
+    ],
+    "hospitality": [
+        "Do combined properties create occupancy or operating leverage synergies?",
+        "Show me the full 9-section merger analysis",
+    ],
+    "trading": [
+        "Would combining distribution scale improve working capital and margins?",
+        "Show me the full 9-section merger analysis",
+    ],
+}
+
+_DOMAIN_BENCHMARK_PROMPTS = {
+    "real_estate": [
+        "Is my construction cost higher than the competitor's?",
+        "Which builder has better profitability?",
+        "Show me the full 9-section benchmark analysis",
+    ],
+    "retail": [
+        "How do our gross margin and inventory turnover compare with competitors?",
+        "Show me the full 9-section benchmark analysis",
+    ],
+    "manufacturing": [
+        "How do our unit manufacturing costs and utilization compare?",
+        "Show me the full 9-section benchmark analysis",
+    ],
+    "it_services": [
+        "How do our utilization rate and revenue per employee compare?",
+        "Show me the full 9-section benchmark analysis",
+    ],
+    "healthcare": [
+        "How do our bed occupancy and margins compare with peer facilities?",
+        "Show me the full 9-section benchmark analysis",
+    ],
+    "hospitality": [
+        "How do our occupancy rate and RevPAR compare against the competitor?",
+        "Show me the full 9-section benchmark analysis",
+    ],
+    "trading": [
+        "How do our fulfillment margins and inventory turns compare?",
+        "Show me the full 9-section benchmark analysis",
+    ],
+}
+
+
 def _self_suggestions(ctx: ChatContext, limit: int) -> List[str]:
     out: List[str] = []
     present = _present_metric_ids(ctx)
     ratios_present = _present_ratio_ids(ctx)
 
-    if ctx.business_domain == "real_estate":
-        out.extend([
-            "Should I invest in another construction project?",
-            "Which of my projects is generating the highest profit?",
-            "What happens if construction costs increase by 10%?",
-            "Is my construction cost too high?",
-            "Show me the full 10-section financial analysis",
-        ])
-    elif ctx.business_domain == "retail":
-        out.extend([
-            "Should I expand with another store?",
-            "Which store or product is most profitable?",
-            "What happens if direct costs increase by 10%?",
-            "Show me the full 10-section financial analysis",
-        ])
+    if ctx.business_domain in _DOMAIN_SELF_PROMPTS:
+        out.extend(_DOMAIN_SELF_PROMPTS[ctx.business_domain])
 
     if ctx.analysis_result and ctx.analysis_result.financial_health:
         out.append("How financially healthy are we?")
@@ -83,6 +176,10 @@ def _self_suggestions(ctx: ChatContext, limit: int) -> List[str]:
 def _merger_suggestions(ctx: ChatContext, limit: int) -> List[str]:
     ar = ctx.analysis_result
     out: List[str] = []
+    if ctx.business_domain in _DOMAIN_MERGER_PROMPTS:
+        out.extend(_DOMAIN_MERGER_PROMPTS[ctx.business_domain])
+    elif ctx.business_domain and ctx.business_domain != "general_business":
+        out.append("Show me the full 9-section merger analysis")
     if ar and ar.combined_scenario and ar.combined_scenario.metrics:
         out.append("What would combined revenue look like?")
     if ar and ar.synergies:
@@ -99,6 +196,10 @@ def _merger_suggestions(ctx: ChatContext, limit: int) -> List[str]:
 def _benchmark_suggestions(ctx: ChatContext, limit: int) -> List[str]:
     ar = ctx.analysis_result
     out: List[str] = []
+    if ctx.business_domain in _DOMAIN_BENCHMARK_PROMPTS:
+        out.extend(_DOMAIN_BENCHMARK_PROMPTS[ctx.business_domain])
+    elif ctx.business_domain and ctx.business_domain != "general_business":
+        out.append("Show me the full 9-section benchmark analysis")
     if ar and ar.gaps:
         out.append("Where are we behind the competitor?")
         out.append("What is our biggest benchmark gap?")

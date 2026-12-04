@@ -6,7 +6,14 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { ErrorBanner, LoadingState } from "@/components/ui/States";
 import { api, ApiError } from "@/lib/api";
 import { rememberDataset } from "@/lib/assistantContext";
-import type { AnalysisMode, AnalysisOption, DatasetSummary } from "@/lib/types";
+import { resolveInitialDomain, setStoredDomainSelection } from "@/lib/domainSelection";
+import { DomainSelectorCard } from "@/components/analysis/DomainSelectorCard";
+import type {
+  AnalysisMode,
+  AnalysisOption,
+  BusinessDomainDescriptor,
+  DatasetSummary,
+} from "@/lib/types";
 
 type ModeKey = "self" | "merger" | "bench";
 
@@ -53,6 +60,9 @@ export default function AnalysisPickerPage() {
 
   const [dataset, setDataset] = useState<DatasetSummary | null>(null);
   const [options, setOptions] = useState<AnalysisOption[] | null>(null);
+  const [domains, setDomains] = useState<BusinessDomainDescriptor[]>([]);
+  const [selectedDomain, setSelectedDomain] = useState<string>("");
+  const [selectedSubcategory, setSelectedSubcategory] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -60,13 +70,18 @@ export default function AnalysisPickerPage() {
     const ctrl = new AbortController();
     (async () => {
       try {
-        const [ds, opts] = await Promise.all([
+        const [ds, opts, domRes] = await Promise.all([
           api.getDataset(datasetId, ctrl.signal),
           api.getAnalysisOptions(ctrl.signal),
+          api.getDomains(ctrl.signal).catch(() => ({ domains: [] })),
         ]);
         setDataset(ds);
         rememberDataset(ds.id, ds.original_filename);
         setOptions(opts.modes);
+        setDomains(domRes.domains);
+        const init = resolveInitialDomain(ds);
+        setSelectedDomain(init.domain || domRes.domains[0]?.domain_id || "general_business");
+        setSelectedSubcategory(init.subcategory);
       } catch (err) {
         if ((err as Error).name === "AbortError") return;
         setError(err instanceof ApiError ? err.message : (err as Error).message);
@@ -74,6 +89,15 @@ export default function AnalysisPickerPage() {
     })();
     return () => ctrl.abort();
   }, [datasetId]);
+
+  function handleDomainChange(nextDom: string, nextSub: string) {
+    setSelectedDomain(nextDom);
+    setSelectedSubcategory(nextSub);
+    setStoredDomainSelection(datasetId, nextDom, nextSub);
+    if (datasetId && nextDom) {
+      void api.updateDatasetDomain(datasetId, nextDom, nextSub || undefined).catch(() => undefined);
+    }
+  }
 
   function pick(mode: AnalysisMode) {
     if (mode === "self_analysis") {
@@ -107,6 +131,19 @@ export default function AnalysisPickerPage() {
 
       {error && <ErrorBanner title="Couldn't load options" detail={error} />}
       {!options && !error && <LoadingState message="Preparing analysis pipelines…" />}
+
+      {options && domains.length > 0 && (
+        <DomainSelectorCard
+          domains={domains}
+          selectedDomain={selectedDomain}
+          selectedSubcategory={selectedSubcategory}
+          onDomainChange={handleDomainChange}
+          detectDatasetId={datasetId}
+          eyebrow="Step 1 · Industry Intelligence"
+          title="Select Business Domain (shared across all modes)"
+          compact
+        />
+      )}
 
       {options && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
