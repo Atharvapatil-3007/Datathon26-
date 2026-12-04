@@ -23,6 +23,8 @@ def test_merger_analysis_smoke(corporate_dataset_id: str, competitor_dataset_id:
     assert payload["combined_scenario"] is not None
     assert payload["combined_scenario"]["metrics"]
     assert "Not a Forecast" in payload["combined_scenario"]["label"]
+    assert payload["forecasting"]["status"] == "estimated"
+    assert payload["forecasting"]["scope"] == "standalone company forecasts"
 
 
 def test_combined_scenario_metrics_are_labeled_scenario(

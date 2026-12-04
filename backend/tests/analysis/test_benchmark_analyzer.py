@@ -25,6 +25,9 @@ def test_benchmark_smoke(corporate_dataset_id: str, competitor_dataset_id: str) 
     assert payload["secondary_entity"] is not None
     assert isinstance(payload["comparisons"], list)
     assert payload["comparisons"]
+    assert payload["forecasting"]["status"] == "estimated"
+    assert "primary" in payload["forecasting"]
+    assert "competitor" in payload["forecasting"]
 
 
 def test_benchmark_produces_behind_status_for_worse_metrics(

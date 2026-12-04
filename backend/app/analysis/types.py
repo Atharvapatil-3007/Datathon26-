@@ -415,6 +415,7 @@ class AnalysisResult:
     warnings: List[str] = field(default_factory=list)
     confidence: Optional[Confidence] = None
     domain_analysis: Optional[Dict[str, Any]] = None
+    forecasting: Dict[str, Any] = field(default_factory=dict)
     generated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     version: str = PHASE3_VERSION
 
@@ -441,6 +442,7 @@ class AnalysisResult:
             "warnings": self.warnings,
             "confidence": self.confidence.to_dict() if self.confidence else None,
             "domain_analysis": self.domain_analysis,
+            "forecasting": self.forecasting,
             "metadata": {
                 "version": self.version,
                 "generated_at": self.generated_at.isoformat(),

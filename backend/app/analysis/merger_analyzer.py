@@ -39,6 +39,7 @@ from app.analysis.insight_engine import generate_merger_insights
 from app.analysis.metric_extractor import ExtractionResult, extract_metrics
 from app.analysis.metric_registry import get_definition
 from app.analysis.ratio_engine import compute_ratios
+from app.analysis.forecasting_engine import build_entity_forecasts
 from app.analysis.types import (
     AnalysisMode,
     AnalysisResult,
@@ -207,6 +208,20 @@ def run_merger_analysis(
         period_end=b_extract.period_end,
     )
 
+    forecasting = {
+        "primary": build_entity_forecasts(
+            a_df,
+            _find_date_column(a_profile),
+        ),
+        "secondary": build_entity_forecasts(
+            b_df,
+            _find_date_column(b_profile),
+        ),
+        "scope": "standalone company forecasts",
+        "merger_adjusted": "Not produced because synergy value, integration cost, and purchase terms are not available.",
+        "status": "estimated",
+    }
+
     result = AnalysisResult(
         mode=AnalysisMode.MERGER_PARTNERSHIP_ANALYSIS,
         primary_entity=primary_entity,
@@ -227,6 +242,7 @@ def run_merger_analysis(
         ),
         warnings=warnings,
         confidence=_confidence(a_extract, b_extract),
+        forecasting=forecasting,
     )
 
     # Extend recommendations with a top-line attractiveness note.
@@ -245,6 +261,18 @@ def run_merger_analysis(
         duration_ms=int((time.perf_counter() - started) * 1000),
     )
     return result
+
+
+# ---------------------------------------------------------------------------
+# Shared forecast helpers
+# ---------------------------------------------------------------------------
+def _find_date_column(profile: Dict[str, Any]) -> Optional[str]:
+    for column in profile.get("column_profiles") or []:
+        if isinstance(column, dict) and column.get("column_class") in ("date", "datetime"):
+            name = column.get("name")
+            if name:
+                return name
+    return None
 
 
 # ---------------------------------------------------------------------------
