@@ -16,6 +16,7 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
+from app.analysis.periods import safe_to_datetime
 from app.analysis.semantic_matcher import match_columns
 from app.analysis.types import MetricId
 
@@ -63,7 +64,7 @@ def analyze_trends(
         return {}
 
     working = df.copy()
-    working[date_column] = pd.to_datetime(working[date_column], errors="coerce")
+    working[date_column] = safe_to_datetime(working[date_column], date_column, working)
     working = working.dropna(subset=[date_column]).sort_values(date_column)
     if len(working) < 2:
         return {}
@@ -83,14 +84,20 @@ def analyze_trends(
             continue
 
         combined.columns = ["_date", "_value"]
+        # Several rows can share a date (one per company / branch / txn).
+        # Comparing raw first and last rows would compare different
+        # entities, so total each period first.
+        combined = _aggregate_by_period(combined)
+        if len(combined) < 2:
+            continue
         values = combined["_value"].to_numpy(dtype=float)
         first, last = float(values[0]), float(values[-1])
 
         overall_growth = None
-        if first != 0:
+        if not _near_zero(first, values):
             overall_growth = (last - first) / abs(first) * 100.0
 
-        pct = combined["_value"].pct_change().dropna()
+        pct = combined["_value"].pct_change().replace([float("inf"), float("-inf")], pd.NA).dropna()
         avg_period = float(pct.mean() * 100.0) if not pct.empty else None
 
         period_series = _to_period_series(combined)
@@ -106,6 +113,30 @@ def analyze_trends(
             period_count=int(len(combined)),
         )
     return out
+
+
+#: Above this many distinct dates, roll daily rows up to calendar months.
+_MAX_DATE_POINTS = 36
+
+
+def _aggregate_by_period(frame: pd.DataFrame) -> pd.DataFrame:
+    """Sum values per date (or per month when there are many dates)."""
+    dates = frame["_date"]
+    if dates.nunique() > _MAX_DATE_POINTS:
+        key = dates.dt.to_period("M").dt.to_timestamp()
+    else:
+        key = dates
+    out = frame.groupby(key, sort=True)["_value"].sum().reset_index()
+    out.columns = ["_date", "_value"]
+    return out
+
+
+def _near_zero(first: float, values) -> bool:
+    """True when the base value is too small for a meaningful % change."""
+    if first == 0:
+        return True
+    scale = float(pd.Series(values).abs().median() or 0.0)
+    return scale > 0 and abs(first) < scale * 0.01
 
 
 def _to_period_series(frame: pd.DataFrame) -> Dict[str, float]:

@@ -3,18 +3,23 @@ import { Link, useNavigate } from "react-router-dom";
 import clsx from "clsx";
 import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { Button } from "@/components/ui/Button";
+import { LinkButton } from "@/components/ui/Button";
 import { EmptyState, ErrorBanner, LoadingState } from "@/components/ui/States";
 import { StatusBadge } from "@/components/ui/Badges";
 import { api, ApiError } from "@/lib/api";
 import { fmtBytes, fmtInt, fmtRelative } from "@/lib/format";
-import { rememberDataset } from "@/lib/assistantContext";
+import { forgetDataset, rememberDataset } from "@/lib/assistantContext";
 import type { DatasetStatus, DatasetSummary } from "@/lib/types";
 
 export default function DatasetsPage() {
   const navigate = useNavigate();
   const [rows, setRows] = useState<DatasetSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const retryLoad = () => {
+    setError(null);
+    setLoadAttempt((n) => n + 1);
+  };
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | DatasetStatus>("all");
@@ -32,13 +37,14 @@ export default function DatasetsPage() {
       }
     })();
     return () => ctrl.abort();
-  }, []);
+  }, [loadAttempt]);
 
   async function deleteRow(id: string) {
     if (!confirm("Delete this dataset and its stored file?")) return;
     setDeletingId(id);
     try {
       await api.deleteDataset(id);
+      forgetDataset(id);
       setRows((prev) => (prev ? prev.filter((r) => r.id !== id) : prev));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : (err as Error).message);
@@ -77,9 +83,9 @@ export default function DatasetsPage() {
         title="Datasets"
         subtitle="Every dataset you've ingested — profiled, validated, and ready for financial analysis."
         actions={
-          <Link to="/upload">
-            <Button variant="primary">+ Upload dataset</Button>
-          </Link>
+          <LinkButton to="/upload" variant="primary">
+            + Upload dataset
+          </LinkButton>
         }
       />
 
@@ -97,7 +103,7 @@ export default function DatasetsPage() {
         </div>
       )}
 
-      {error && <ErrorBanner title="Could not load datasets" detail={error} />}
+      {error && <ErrorBanner title="Could not load datasets" detail={error} onRetry={retryLoad} onDismiss={() => setError(null)} />}
 
       <Card bodyClassName="p-0">
         {rows === null ? (
@@ -107,9 +113,9 @@ export default function DatasetsPage() {
             title="No datasets yet"
             hint="Ingest your first CSV, Excel, JSON or Parquet file to unlock profiling and analysis."
             action={
-              <Link to="/upload">
-                <Button variant="primary">Upload a dataset</Button>
-              </Link>
+              <LinkButton to="/upload" variant="primary">
+                Upload a dataset
+              </LinkButton>
             }
             icon={
               <svg viewBox="0 0 24 24" fill="none" className="h-6 w-6">
@@ -126,6 +132,8 @@ export default function DatasetsPage() {
           <>
             <div className="px-5 py-3.5 border-b border-line flex flex-wrap items-center justify-between gap-3">
               <input
+                type="search"
+                aria-label="Search datasets"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search datasets by name, format or ID…"
@@ -180,9 +188,16 @@ export default function DatasetsPage() {
                             <IconDoc />
                           </span>
                           <div className="min-w-0">
-                            <div className="font-medium text-ink truncate max-w-[280px]">
+                            <Link
+                              to={`/datasets/${row.id}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                rememberDataset(row.id, row.original_filename);
+                              }}
+                              className="block font-medium text-ink truncate max-w-[280px] rounded hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60"
+                            >
                               {row.original_filename}
-                            </div>
+                            </Link>
                             <div className="text-[11px] text-ink-faint font-mono truncate max-w-[280px]">
                               {row.id}
                             </div>

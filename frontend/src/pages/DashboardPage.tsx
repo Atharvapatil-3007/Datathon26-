@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { Button } from "@/components/ui/Button";
+import { Button, LinkButton } from "@/components/ui/Button";
 import { ErrorBanner, InfoBanner, WarningBanner } from "@/components/ui/States";
 import { Tabs, TabItem, TabPanel } from "@/components/ui/Tabs";
 import { PageSkeleton, MetricSkeletonRow } from "@/components/ui/Skeleton";
@@ -11,7 +11,7 @@ import { ScoreRing } from "@/components/ui/ScoreRing";
 import { api, ApiError } from "@/lib/api";
 import { fmtBytes, fmtInt, fmtPercent } from "@/lib/format";
 import { rememberDataset } from "@/lib/assistantContext";
-import { ChatPanel } from "@/components/chat/ChatPanel";
+import { AskAI } from "@/components/chat/AskAI";
 import type { DatasetSummary, ProfilingResult } from "@/lib/types";
 
 import { OverviewSection } from "@/components/dashboard/OverviewSection";
@@ -38,6 +38,11 @@ export default function DashboardPage() {
   const [dataset, setDataset] = useState<DatasetSummary | null>(null);
   const [profile, setProfile] = useState<ProfilingResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const retryLoad = () => {
+    setError(null);
+    setLoadAttempt((n) => n + 1);
+  };
   const [reprofiling, setReprofiling] = useState(false);
   const [tab, setTab] = useState<TabId>("overview");
 
@@ -62,7 +67,7 @@ export default function DashboardPage() {
       }
     })();
     return () => ctrl.abort();
-  }, [datasetId]);
+  }, [datasetId, loadAttempt]);
 
   async function reprofile() {
     setReprofiling(true);
@@ -122,7 +127,7 @@ export default function DashboardPage() {
           crumbs={[{ label: "Datasets", to: "/datasets" }]}
           title="Dataset"
         />
-        <ErrorBanner title="Could not load dashboard" detail={error} />
+        <ErrorBanner title="Could not load dashboard" detail={error} onRetry={retryLoad} />
       </div>
     );
   }
@@ -143,13 +148,16 @@ export default function DashboardPage() {
         subtitle="Automated structural profiling, quality telemetry, distributions, correlations and anomaly detection."
         actions={
           <>
+            {profile && (
+              <AskAI datasetId={datasetId} datasetName={dataset.original_filename} analysisMode="self_analysis" />
+            )}
             <Button onClick={reprofile} loading={reprofiling} disabled={reprofiling}>
               {reprofiling ? "Re-profiling…" : "Re-run profiling"}
             </Button>
             {profile && (
-              <Link to={`/datasets/${datasetId}/analysis`}>
-                <Button variant="primary">Run financial analysis →</Button>
-              </Link>
+              <LinkButton to={`/datasets/${datasetId}/analysis`} variant="primary">
+                Run financial analysis →
+              </LinkButton>
             )}
           </>
         }
@@ -220,13 +228,6 @@ export default function DashboardPage() {
             <OutliersSection profile={profile} />
           </TabPanel>
 
-          <div className="pt-2">
-            <ChatPanel
-              datasetId={datasetId}
-              datasetName={dataset.original_filename}
-              analysisMode="self_analysis"
-            />
-          </div>
         </>
       )}
     </div>

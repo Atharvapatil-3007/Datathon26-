@@ -24,6 +24,11 @@ export interface ChatPanelProps {
   marketDatasetName?: string | null;
   className?: string;
   storageKey?: string;
+  /** Fill the parent's height (e.g. inside a drawer) instead of a fixed 600px card. */
+  fill?: boolean;
+  /** Shows a close button in the header (drawer mode). */
+  onClose?: () => void;
+  title?: string;
 }
 
 const MODE_LABEL: Record<string, string> = {
@@ -81,6 +86,9 @@ export function ChatPanel({
   marketDatasetName = null,
   className,
   storageKey,
+  fill = false,
+  onClose,
+  title = "Dataset Intelligence Assistant",
 }: ChatPanelProps) {
   const sessionStorageKey = useMemo(
     () =>
@@ -113,9 +121,15 @@ export function ChatPanel({
     api
       .chatSession(sessionId, ctrl.signal)
       .then((data) => setMessages(data.messages))
-      .catch(() => {
-        if (storageAvailable()) window.localStorage.removeItem(sessionStorageKey);
-        setSessionId(null);
+      .catch((err: unknown) => {
+        // Only forget the session when the server says it no longer exists.
+        // An aborted request (unmount / StrictMode re-run) or a network blip
+        // must not wipe the user's conversation.
+        if (ctrl.signal.aborted) return;
+        if (err instanceof ApiError && err.status === 404) {
+          if (storageAvailable()) window.localStorage.removeItem(sessionStorageKey);
+          setSessionId(null);
+        }
       });
     return () => ctrl.abort();
   }, [sessionId, sessionStorageKey]);
@@ -250,14 +264,15 @@ export function ChatPanel({
   return (
     <section
       className={clsx(
-        "card flex flex-col overflow-hidden",
-        "h-[600px] max-h-[80vh]",
+        "flex flex-col overflow-hidden",
+        fill ? "h-full bg-bg-card" : "card h-[600px] max-h-[80vh]",
         className,
       )}
-      aria-label="Dataset Intelligence Assistant"
+      aria-label={title}
     >
       <ChatHeader
-        title="Dataset Intelligence Assistant"
+        title={title}
+        onClose={onClose}
         modeTitle={modeTitle}
         datasetName={datasetName}
         secondaryName={secondaryDatasetName}
@@ -334,7 +349,9 @@ function ChatHeader({
   marketName,
   onClear,
   clearable,
+  onClose,
 }: {
+  onClose?: () => void;
   title: string;
   modeTitle: string;
   datasetName?: string;
@@ -388,11 +405,23 @@ function ChatHeader({
             )}
           </div>
         </div>
-        {clearable && (
-          <button onClick={onClear} className="btn-ghost btn-xs">
-            Clear session
-          </button>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {clearable && (
+            <button onClick={onClear} className="btn-ghost btn-xs">
+              Clear session
+            </button>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Ask AI"
+              className="grid h-8 w-8 place-items-center rounded-lg border border-line text-ink-muted hover:bg-bg-hover hover:text-ink"
+            >
+              ✕
+            </button>
+          )}
+        </div>
       </div>
     </header>
   );
@@ -591,6 +620,7 @@ function ChatInput({
   return (
     <div className="border-t border-line bg-bg-card px-3.5 py-3 flex items-end gap-2">
       <textarea
+        aria-label="Ask a question about this dataset"
         rows={1}
         value={value}
         disabled={disabled}

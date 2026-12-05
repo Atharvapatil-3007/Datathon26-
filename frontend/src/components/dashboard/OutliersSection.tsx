@@ -17,6 +17,7 @@ import {
 import { SectionProps, SectionShell, Kpi, Bar as RatioBar, CHART_TOOLTIP_STYLE } from "./_shared";
 import { AXIS_TICK, AXIS_TICK_TEXT, CHART_COLORS } from "@/components/charts/chartTheme";
 import { BoxPlotDiagram } from "@/components/charts/BoxPlotDiagram";
+import { FOCUS_RING, onActivateKey } from "@/lib/a11y";
 import { fmtDecimal, fmtInt, fmtPercent } from "@/lib/format";
 import type { NumericalStatistics } from "@/lib/types";
 
@@ -330,8 +331,13 @@ export function OutliersSection({ profile }: SectionProps) {
                   <tr
                     key={col.name}
                     onClick={() => setFocusedColName(col.name)}
+                    onKeyDown={onActivateKey(() => setFocusedColName(col.name))}
+                    tabIndex={0}
+                    aria-selected={selected}
+                    aria-label={`Show outliers for ${col.name}`}
                     className={clsx(
                       "cursor-pointer transition-colors",
+                      FOCUS_RING,
                       selected ? "bg-brand-soft/40" : "hover:bg-bg-soft/60",
                     )}
                   >

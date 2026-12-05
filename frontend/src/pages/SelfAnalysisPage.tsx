@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { Button } from "@/components/ui/Button";
-import { ErrorBanner, ProgressLoader } from "@/components/ui/States";
+import { LinkButton } from "@/components/ui/Button";
+import { ErrorBanner, InfoBanner, ProgressLoader } from "@/components/ui/States";
+import { useDomainSave } from "@/components/analysis/useDomainSave";
 import { SelfAnalysisView } from "@/components/analysis/SelfAnalysisView";
 import { DomainSelectorCard } from "@/components/analysis/DomainSelectorCard";
-import { ChatPanel } from "@/components/chat/ChatPanel";
+import { AskAI } from "@/components/chat/AskAI";
 import { api, ApiError } from "@/lib/api";
+import { loadDomainCatalog, useDomainCatalog } from "@/lib/domainCatalog";
 import { rememberAnalysis, rememberDataset } from "@/lib/assistantContext";
 import { resolveInitialDomain, setStoredDomainSelection } from "@/lib/domainSelection";
 import type {
   AnalysisResult,
-  BusinessDomainDescriptor,
   DatasetSummary,
 } from "@/lib/types";
 
@@ -24,9 +25,11 @@ export default function SelfAnalysisPage() {
   const [phase, setPhase] = useState<"loading-dataset" | "analyzing" | "done">(
     "loading-dataset",
   );
-  const [domains, setDomains] = useState<BusinessDomainDescriptor[]>([]);
+  const { domains, status: domainsStatus, retry: retryDomains } = useDomainCatalog();
   const [selectedDomain, setSelectedDomain] = useState<string>("");
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const domainSave = useDomainSave();
 
   const runAnalysis = useCallback(
     async (
@@ -62,12 +65,9 @@ export default function SelfAnalysisPage() {
       try {
         setError(null);
         setPhase("loading-dataset");
-        const [ds, domRes] = await Promise.all([
-          api.getDataset(datasetId, ctrl.signal),
-          api.getDomains(ctrl.signal).catch(() => ({ domains: [] })),
-        ]);
+        // The domain catalog loads alongside; it never rejects (see domainCatalog.ts).
+        const [ds] = await Promise.all([api.getDataset(datasetId, ctrl.signal), loadDomainCatalog()]);
         setDataset(ds);
-        setDomains(domRes.domains);
         rememberDataset(ds.id, ds.original_filename);
 
         const init = resolveInitialDomain(ds);
@@ -91,7 +91,21 @@ export default function SelfAnalysisPage() {
       }
     })();
     return () => ctrl.abort();
-  }, [datasetId, runAnalysis]);
+  }, [datasetId, runAnalysis, loadAttempt]);
+
+  /** Re-run after a failure: reload everything if the dataset never loaded. */
+  function retry() {
+    setError(null);
+    if (!dataset) {
+      setLoadAttempt((n) => n + 1);
+      return;
+    }
+    setResult(null);
+    runAnalysis(dataset.id, dataset.original_filename, {
+      business_domain: selectedDomain || undefined,
+      business_subcategory: selectedSubcategory || undefined,
+    }).catch((err) => setError(err instanceof ApiError ? err.message : (err as Error).message));
+  }
 
   async function applyDomainChange(nextDomain: string, nextSub: string) {
     if (!dataset) return;
@@ -99,8 +113,10 @@ export default function SelfAnalysisPage() {
     setSelectedSubcategory(nextSub);
     setStoredDomainSelection(dataset.id, nextDomain, nextSub);
     setResult(null);
+    // Saving the choice is best-effort: a failed save is reported on its own
+    // and must not block (or be mistaken for) a failed analysis.
+    void domainSave.save(dataset.id, nextDomain, nextSub);
     try {
-      await api.updateDatasetDomain(dataset.id, nextDomain, nextSub || undefined);
       await runAnalysis(dataset.id, dataset.original_filename, {
         business_domain: nextDomain,
         business_subcategory: nextSub || undefined,
@@ -148,13 +164,36 @@ export default function SelfAnalysisPage() {
             : "Building your financial intelligence report."
         }
         actions={
-          <Link to={`/datasets/${datasetId}/analysis`}>
-            <Button size="sm">Switch mode</Button>
-          </Link>
+          <div className="flex items-center gap-2">
+            {result && (
+              <AskAI
+                datasetId={datasetId}
+                datasetName={dataset?.original_filename}
+                analysisMode="self_analysis"
+                businessDomain={selectedDomain || undefined}
+              />
+            )}
+            <LinkButton to={`/datasets/${datasetId}/analysis`} size="sm">
+              Switch mode
+            </LinkButton>
+          </div>
         }
       />
 
-      {error && <ErrorBanner title="Analysis failed" detail={error} />}
+      {domainSave.notice}
+      {error && (
+        <ErrorBanner
+          title={dataset ? "Analysis failed" : "Couldn't load this dataset"}
+          detail={error}
+          onRetry={retry}
+        />
+      )}
+
+      {result && phase === "analyzing" && !error && (
+        <InfoBanner>
+          <span role="status">Re-running the analysis with your changes… the report below updates when it's done.</span>
+        </InfoBanner>
+      )}
 
       {!result && !error && (
         <Card>
@@ -186,8 +225,31 @@ export default function SelfAnalysisPage() {
 
       {result && (
         <>
+          <details
+            className="group rounded-xl border border-line bg-bg-soft"
+            open={Boolean(selfDomainData?.mapping?.needs_confirmation)}
+          >
+            <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm">
+              <span className="text-[11px] font-medium uppercase tracking-wider text-ink-faint">Industry settings</span>
+              <span className="font-medium text-ink">
+                {domains.find((d) => d.domain_id === selectedDomain)?.display_name ?? "Auto-detected"}
+              </span>
+              {selectedSubcategory && (
+                <span className="text-ink-muted">
+                  · {domains.find((d) => d.domain_id === selectedDomain)?.subcategories.find((s) => s.id === selectedSubcategory)?.name ?? selectedSubcategory}
+                </span>
+              )}
+              {selfDomainData?.mapping?.needs_confirmation && (
+                <span className="rounded-full border border-warn/40 bg-warn-soft px-2 py-0.5 text-[11px] text-warn">Mapping needs review</span>
+              )}
+              <span className="ml-auto text-xs text-ink-muted group-open:hidden">Change industry or column mapping ›</span>
+              <span className="ml-auto hidden text-xs text-ink-muted group-open:inline">Hide</span>
+            </summary>
+            <div className="border-t border-line p-3">
           <DomainSelectorCard
             domains={domains}
+            domainsStatus={domainsStatus}
+            onRetryDomains={retryDomains}
             selectedDomain={selectedDomain}
             selectedSubcategory={selectedSubcategory}
             onDomainChange={(dom, sub) => void applyDomainChange(dom, sub)}
@@ -206,15 +268,11 @@ export default function SelfAnalysisPage() {
             }
             onMappingSaved={(key, dsId, overrides) => void handleMappingSaved(key, dsId, overrides)}
           />
+            </div>
+          </details>
 
           <SelfAnalysisView result={result} datasetId={datasetId} />
 
-          <ChatPanel
-            datasetId={datasetId}
-            datasetName={dataset?.original_filename}
-            analysisMode="self_analysis"
-            businessDomain={selectedDomain || undefined}
-          />
         </>
       )}
     </div>

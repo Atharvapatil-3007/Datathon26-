@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import {
   Bar,
@@ -28,10 +28,20 @@ import { fmtCompactCurrency } from "@/lib/format";
 import {
   formatMetricValue,
   ConfidenceFooter,
-  InsightsCard,
-  SwotBoard,
 } from "./_shared";
 import { BenchmarkDomainSection } from "./BenchmarkDomainSection";
+import { AnalystBriefing, prefetchBriefing } from "./AnalystBriefing";
+import { IssueSolutionsList } from "./solutions/IssueSolutionsList";
+import {
+  AnalysisSections,
+  AtAGlance,
+  FindingsList,
+  PointList,
+  SuggestionList,
+  SummaryBlock,
+  countHigh,
+  type AnalysisSection,
+} from "./AnalysisSections";
 import type {
   AnalysisResult,
   BenchmarkDomainAnalysisPayload,
@@ -46,6 +56,9 @@ export function BenchmarkAnalysisView({
   result: AnalysisResult;
   onReset: () => void;
 }) {
+  // Start the AI briefing right away, whichever section the reader opens first.
+  useEffect(() => prefetchBriefing(result), [result]);
+
   const primaryName = result.primary_entity?.display_name ?? "Your company";
   const competitorName = result.secondary_entity?.display_name ?? "Competitor";
   const marketName = result.market_entity?.display_name;
@@ -118,45 +131,21 @@ export function BenchmarkAnalysisView({
         : "percent";
   const rightChartData = activeScale === "currency" ? currencyCompareData : percentCompareData;
 
-  return (
-    <div className="space-y-6">
-      <Card
-        eyebrow="Executive summary"
-        title="Benchmark narrative"
-        action={
-          <div className="flex items-center gap-2">
-            {benchmarkDomain && (
-              <span className="chip text-[11px] font-medium text-brand border-brand-muted/60 bg-brand-soft">
-                Domain: {benchmarkDomain.domain_display_name}
-              </span>
-            )}
-            <Button size="sm" onClick={onReset}>
-              Change inputs
-            </Button>
-          </div>
-        }
-      >
-        <p className="text-sm text-ink-muted leading-relaxed text-pretty">
-          {result.summary_text || "Summary unavailable."}
-        </p>
-        {result.warnings.length > 0 && (
-          <ul className="mt-3 space-y-1 text-xs text-warn">
-            {result.warnings.slice(0, 4).map((w) => (
-              <li key={w}>· {w}</li>
-            ))}
-          </ul>
-        )}
-      </Card>
+  const summaryAction = (
+    <div className="flex items-center gap-2">
+      {benchmarkDomain && (
+        <span className="chip text-[11px] font-medium text-brand border-brand-muted/60 bg-brand-soft">
+          Domain: {benchmarkDomain.domain_display_name}
+        </span>
+      )}
+      <Button size="sm" onClick={onReset}>
+        Change inputs
+      </Button>
+    </div>
+  );
 
-      <BenchmarkHero
-        primaryName={primaryName}
-        competitorName={competitorName}
-        marketName={marketName}
-        ahead={aheadCount}
-        behind={behindCount}
-        level={levelCount}
-      />
-
+  const comparisonBlock = (
+    <>
       {(gapChartData.length > 0 || rightChartData.length > 0) && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <Card
@@ -324,41 +313,156 @@ export function BenchmarkAnalysisView({
         secondaryLabel={competitorName}
         marketLabel={marketName}
       />
-
-      <PriorityMatrix gaps={result.gaps} />
-
-      <ReachTheBenchmark gaps={result.gaps.slice(0, 6)} />
-
-      <SwotBoard
-        strengths={result.strengths}
-        weaknesses={result.weaknesses}
-        opportunities={result.opportunities}
-        risks={[]}
-      />
-
-      <InsightsCard
-        insights={result.insights}
-        recommendations={result.recommendations}
-      />
-
-      {benchmarkDomain && (
-        <BenchmarkDomainSection
-          domainData={benchmarkDomain}
-          primaryName={primaryName}
-          competitorName={competitorName}
-          marketName={marketName}
-        />
-      )}
-
-      {result.confidence && (
-        <ConfidenceFooter
-          overall={result.confidence.overall}
-          coverage={result.confidence.metric_coverage}
-          notes={result.confidence.notes}
-        />
-      )}
-    </div>
+    </>
   );
+
+  const findingsCount = result.insights.filter((i) => i.kind === "observation" || i.kind === "analysis").length;
+
+  const sections: AnalysisSection[] = [
+    {
+      id: "briefing",
+      group: "Summary",
+      label: "AI analyst",
+      description: "A plain-language briefing from AI agents that studied your data like a human analyst — what's happening, why, and what to do.",
+      tone: "brand",
+      render: () => <AnalystBriefing result={result} />,
+    },
+    {
+      id: "overview",
+      group: "Summary",
+      label: "Overview",
+      description: "Who you're compared against and where you stand overall.",
+      tone: "brand",
+      render: (go) => (
+        <>
+          <SummaryBlock text={result.summary_text} warnings={result.warnings} action={summaryAction} />
+          <BenchmarkHero
+            primaryName={primaryName}
+            competitorName={competitorName}
+            marketName={marketName}
+            ahead={aheadCount}
+            behind={behindCount}
+            level={levelCount}
+          />
+          <AtAGlance
+            go={go}
+            items={[
+              { id: "gaps", label: "Gaps to close", count: result.gaps.length, tone: "warn", hint: `${countHigh(result.gaps)} high priority` },
+              { id: "strengths", label: "Strengths", count: result.strengths.length, tone: "good", hint: "Where you lead" },
+              { id: "weaknesses", label: "Weaknesses", count: result.weaknesses.length, tone: "warn", hint: "Where you lag" },
+              { id: "opportunities", label: "Opportunities", count: result.opportunities.length, tone: "info", hint: "Where to grow" },
+              { id: "findings", label: "Key findings", count: findingsCount, tone: "neutral", hint: "Observations & analysis" },
+              { id: "suggestions", label: "Suggestions", count: result.recommendations.length, tone: "brand", hint: `${countHigh(result.recommendations)} to do first` },
+            ]}
+          />
+          {result.confidence && (
+            <ConfidenceFooter
+              overall={result.confidence.overall}
+              coverage={result.confidence.metric_coverage}
+              notes={result.confidence.notes}
+            />
+          )}
+        </>
+      ),
+    },
+    {
+      id: "comparison",
+      group: "Numbers",
+      label: "Comparison",
+      description: "Metric-by-metric comparison with the competitor and market.",
+      count: result.comparisons.length,
+      tone: "info",
+      render: () => comparisonBlock,
+    },
+    {
+      id: "gaps",
+      group: "Numbers",
+      label: "Gaps to close",
+      description: "Where you trail the benchmark, ranked by impact, with targets to reach it.",
+      count: result.gaps.length,
+      tone: "warn",
+      render: () => (
+        <>
+          <PriorityMatrix gaps={result.gaps} />
+          <ReachTheBenchmark gaps={result.gaps.slice(0, 6)} />
+        </>
+      ),
+    },
+    {
+      id: "strengths",
+      group: "Assessment",
+      label: "Strengths",
+      description: "Where you outperform the competitor or market.",
+      count: result.strengths.length,
+      tone: "good",
+      render: () => <PointList items={result.strengths} tone="good" empty="No areas of clear outperformance were identified." />,
+    },
+    {
+      id: "weaknesses",
+      group: "Assessment",
+      label: "Weaknesses",
+      description: "Where you fall behind the benchmark.",
+      count: result.weaknesses.length,
+      tone: "warn",
+      render: () => <IssueSolutionsList result={result} source="weakness" empty="No material weaknesses versus the benchmark." />,
+    },
+    {
+      id: "risks",
+      group: "Assessment",
+      label: "Risks",
+      description: "Competitive risks surfaced by the comparison, grouped by severity.",
+      count: result.risks.length,
+      tone: "bad",
+      hidden: result.risks.length === 0,
+      render: () => <IssueSolutionsList result={result} source="risk" empty="No material risks were flagged." />,
+    },
+    {
+      id: "opportunities",
+      group: "Assessment",
+      label: "Opportunities",
+      description: "Openings the comparison suggests you can capture.",
+      count: result.opportunities.length,
+      tone: "info",
+      render: () => <PointList items={result.opportunities} tone="info" empty="No specific opportunities were identified." />,
+    },
+    {
+      id: "findings",
+      group: "Action",
+      label: "Key findings",
+      description: "What the comparison shows, and what it implies.",
+      count: findingsCount,
+      tone: "neutral",
+      render: () => <FindingsList insights={result.insights} empty="The insight engine had nothing material to flag." />,
+    },
+    {
+      id: "suggestions",
+      group: "Action",
+      label: "Suggestions",
+      description: "Recommended actions to reach the benchmark, ordered by priority.",
+      count: result.recommendations.length,
+      tone: "brand",
+      render: () => <SuggestionList items={result.recommendations} empty="No recommendations were generated for this benchmark." />,
+    },
+    {
+      id: "industry",
+      group: "Action",
+      label: "Industry view",
+      description: "Industry-specific benchmark metrics for the detected business domain.",
+      tone: "brand",
+      hidden: !benchmarkDomain,
+      render: () =>
+        benchmarkDomain && (
+          <BenchmarkDomainSection
+            domainData={benchmarkDomain}
+            primaryName={primaryName}
+            competitorName={competitorName}
+            marketName={marketName}
+          />
+        ),
+    },
+  ];
+
+  return <AnalysisSections sections={sections} />;
 }
 
 function BenchmarkHero({

@@ -15,6 +15,7 @@ vi.mock("@/lib/api", async () => {
       chatSuggestions: vi.fn(),
       chatSession: vi.fn(),
       health: vi.fn(),
+      aiStatus: vi.fn(),
     },
   };
 });
@@ -242,6 +243,13 @@ beforeEach(() => {
   mockChatSuggestions.mockReset();
   mockGetDataset.mockResolvedValue(SAMPLE_DATASET);
   mockChatSuggestions.mockResolvedValue({ suggestions: ["What is total revenue?"] });
+  (api.aiStatus as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+    enabled: false,
+    provider: "groq",
+    models: [],
+    chat_enabled: false,
+    setup_hint: "Add GROQ_API_KEY",
+  });
 });
 
 describe("Graphite Enterprise Redesign Verification", () => {
@@ -278,7 +286,7 @@ describe("Graphite Enterprise Redesign Verification", () => {
     expect(await screen.findByText("Outlier counts, ratios & IQR bounds")).toBeInTheDocument();
   });
 
-  test("Analysis views render real metrics and do not convert null values to 0", () => {
+  test("Analysis views render real metrics and do not convert null values to 0", async () => {
     const baseResult: AnalysisResult = {
       mode: "merger_partnership_analysis",
       primary_entity: {
@@ -392,15 +400,21 @@ describe("Graphite Enterprise Redesign Verification", () => {
     };
 
     const { unmount } = render(<SelfAnalysisView result={{ ...baseResult, mode: "self_analysis" }} />);
+    // The AI analyst briefing opens first; without a Groq key it explains how to enable it.
+    expect(await screen.findByText("Turn on the AI analyst")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: /Overview/ }));
     expect(screen.getByText("Key financial KPIs")).toBeInTheDocument();
     unmount();
 
     const { unmount: unmountMerger } = render(<MergerAnalysisView result={baseResult} onReset={() => {}} />);
+    await userEvent.click(screen.getByRole("tab", { name: /Overview/ }));
     expect(screen.getAllByText("Alpha + Beta Combined").length).toBeGreaterThan(0);
     expect(screen.getAllByText("—").length).toBeGreaterThan(0);
     unmountMerger();
 
     render(<BenchmarkAnalysisView result={{ ...baseResult, mode: "competitor_market_benchmark" }} onReset={() => {}} />);
+    // The comparison table lives in its own report section.
+    await userEvent.click(screen.getByRole("tab", { name: /Comparison/ }));
     expect(screen.getByText("Head-to-head metric table")).toBeInTheDocument();
   });
 });

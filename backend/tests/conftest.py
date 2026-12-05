@@ -40,6 +40,8 @@ def _isolate_supabase(monkeypatch, tmp_path):
         "SUPABASE_ANON_KEY",
     ):
         monkeypatch.setenv(var, "")
+    # Never call the real Groq API from tests, even if backend/.env has a key.
+    monkeypatch.setenv("GROQ_API_KEY", "")
     monkeypatch.setenv("LOCAL_STORAGE_DIR", str(tmp_path / ".local_storage"))
     monkeypatch.setenv("APP_LOG_LEVEL", "WARNING")
 
@@ -48,9 +50,12 @@ def _isolate_supabase(monkeypatch, tmp_path):
     from app.database.supabase import reset_supabase_service_for_tests
     from app.ingestion.manager import reset_ingestion_manager_for_tests
 
+    from app.api.rate_limit import reset_rate_limits_for_tests
+
     get_settings.cache_clear()  # type: ignore[attr-defined]
     reset_supabase_service_for_tests()
     reset_ingestion_manager_for_tests()
+    reset_rate_limits_for_tests()
     yield
     get_settings.cache_clear()  # type: ignore[attr-defined]
     reset_supabase_service_for_tests()

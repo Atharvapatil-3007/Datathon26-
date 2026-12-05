@@ -26,6 +26,7 @@ export function InlineDatasetInput({
   label,
   hint,
   excludeId,
+  excludeIds,
   selected,
   onSelect,
   optional = false,
@@ -33,6 +34,7 @@ export function InlineDatasetInput({
   label: string;
   hint?: string;
   excludeId?: string;
+  excludeIds?: Array<string | null | undefined>;
   selected: DatasetSummary | null;
   onSelect: (row: DatasetSummary | null) => void;
   optional?: boolean;
@@ -93,7 +95,16 @@ export function InlineDatasetInput({
               </div>
             ) : (
               <div
+                role="button"
+                tabIndex={0}
+                aria-label={`Upload a file for ${label}`}
                 onClick={() => inputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    inputRef.current?.click();
+                  }
+                }}
                 onDragOver={(e) => {
                   e.preventDefault();
                   setDragOver(true);
@@ -101,7 +112,7 @@ export function InlineDatasetInput({
                 onDragLeave={() => setDragOver(false)}
                 onDrop={onDrop}
                 className={clsx(
-                  "rounded-xl border-2 border-dashed px-4 py-8 text-center cursor-pointer transition-colors",
+                  "rounded-xl border-2 border-dashed px-4 py-8 text-center cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand",
                   dragOver
                     ? "border-brand bg-brand-soft"
                     : "border-line hover:border-brand-muted hover:bg-bg-hover/40",
@@ -132,6 +143,8 @@ export function InlineDatasetInput({
                 <input
                   ref={inputRef}
                   type="file"
+                  tabIndex={-1}
+                  aria-hidden="true"
                   className="hidden"
                   accept={ACCEPTED.join(",")}
                   onChange={onInputChange}
@@ -142,6 +155,7 @@ export function InlineDatasetInput({
             <DatasetPicker
               label=""
               excludeId={excludeId}
+              excludeIds={excludeIds}
               selectedId={null}
               onSelect={onSelect}
             />
@@ -163,6 +177,7 @@ function ModeSwitch({
     <div className="mb-3 inline-flex rounded-lg border border-line overflow-hidden text-xs bg-bg-soft">
       <button
         type="button"
+        aria-pressed={mode === "upload"}
         onClick={() => onChange("upload")}
         className={clsx(
           "px-3 py-1.5 transition-colors",
@@ -175,6 +190,7 @@ function ModeSwitch({
       </button>
       <button
         type="button"
+        aria-pressed={mode === "pick"}
         onClick={() => onChange("pick")}
         className={clsx(
           "px-3 py-1.5 border-l border-line transition-colors",

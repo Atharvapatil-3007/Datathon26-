@@ -131,9 +131,6 @@ def _wrap_limit(query: str, limit: int) -> str:
 
 def _sanitize(exc: Exception) -> str:
     """Remove connection strings / credentials that some drivers leak into errors."""
-    msg = str(exc)
-    for token in ("password=", "pwd=", "@"):
-        if token in msg:
-            msg = msg.split(token, 1)[0] + "***"
-            break
-    return msg[:500]
+    from app.utils.errors import redact
+
+    return redact(exc)

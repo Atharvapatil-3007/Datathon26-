@@ -65,7 +65,7 @@ pip install -r requirements.txt
 copy .env.example .env
 
 # Boot the API
-uvicorn app.main:app --reload --port 8000
+python -m uvicorn app.main:app --reload --reload-dir app --port 8000
 ```
 
 Open [http://localhost:8000/docs](http://localhost:8000/docs) for the
@@ -121,20 +121,10 @@ Restart Uvicorn. `GET /health` should now report
 
 ## 4. Environment variables
 
-| Variable                        | Default              | Notes                                              |
-| ------------------------------- | -------------------- | -------------------------------------------------- |
-| `APP_HOST`                      | `0.0.0.0`            | Bind address for Uvicorn                           |
-| `APP_PORT`                      | `8000`               |                                                    |
-| `APP_LOG_LEVEL`                 | `INFO`               |                                                    |
-| `APP_CORS_ORIGINS`              | `http://localhost:3000` | Comma-separated                                |
-| `SUPABASE_URL`                  | *unset*              | Empty → local fallback engages                     |
-| `SUPABASE_SERVICE_ROLE_KEY`     | *unset*              | Server-side only. Never expose to browser.         |
-| `SUPABASE_ANON_KEY`             | *unset*              | Reserved for Phase 3 frontend auth                 |
-| `SUPABASE_STORAGE_BUCKET`       | `datasets`           |                                                    |
-| `MAX_UPLOAD_SIZE_MB`            | `200`                |                                                    |
-| `MAX_ZIP_UNCOMPRESSED_SIZE_MB`  | `1024`               | Zip-bomb guard                                     |
-| `MAX_ZIP_FILE_COUNT`            | `200`                |                                                    |
-| `LOCAL_STORAGE_DIR`             | `./.local_storage`   | Used only when Supabase isn't configured           |
+The full, current list (server, storage, sign-in, limits, AI) is in the root
+[README, section 6](../README.md#6-environment-variables-backend), and every
+variable has a commented example in `.env.example`. It isn't repeated here, so
+the two can't drift apart.
 
 ---
 
@@ -143,13 +133,13 @@ Restart Uvicorn. `GET /health` should now report
 Development:
 
 ```powershell
-uvicorn app.main:app --reload --port 8000
+python -m uvicorn app.main:app --reload --reload-dir app --port 8000
 ```
 
 Production-ish (single worker):
 
 ```powershell
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1  # behind a reverse proxy only
 ```
 
 ---

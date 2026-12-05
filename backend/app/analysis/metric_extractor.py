@@ -27,6 +27,7 @@ import math
 import pandas as pd
 
 from app.analysis.metric_registry import METRIC_REGISTRY, base_metrics, get_definition
+from app.analysis.periods import safe_to_datetime
 from app.analysis.semantic_matcher import ColumnMatch, match_columns, pick_best
 from app.analysis.types import (
     LabeledMetric,
@@ -239,15 +240,22 @@ def _build_metric_from_column(
         if value is not None:
             notes.append("Aggregated as mean of column values (percentage metric).")
 
-    elif metric_id in _POINT_IN_TIME_METRICS and shape == "periodic":
-        # Balance sheet / stock metric with periodic data: pick the latest value.
+    elif metric_id in _POINT_IN_TIME_METRICS and date_columns and shape in ("periodic", "transactional"):
+        # Balance sheet / stock metric: a balance is a snapshot, so it must
+        # never be summed across periods. Use the latest period's total
+        # (summed across every entity/row that shares that latest date).
         # Preferred source order:
+        #   0. live DataFrame: total of all rows on the latest date.
         #   1. `statistics.latest_value` \u2014 written by Phase 2 when a date
         #      column was detected (F-05, exact).
         #   2. live DataFrame lookup via _extract_latest_value.
         #   3. `max` fallback (marked ESTIMATED).
         profile_latest = _finite(stats.get("latest_value"))
-        if profile_latest is not None:
+        latest_total = _extract_latest_value(df, column_profile["name"], date_columns)
+        if latest_total is not None:
+            value = latest_total
+            notes.append("Latest-period balance (total of all rows on the latest date).")
+        elif profile_latest is not None:
             value = profile_latest
             notes.append("Latest value across periods (from Phase 2 profile).")
         else:
@@ -271,6 +279,18 @@ def _build_metric_from_column(
         # One row: the single value is the metric.
         value = _finite(stats.get("mean") or stats.get("sum"))
         notes.append("Single-period value.")
+
+    elif metric_id in _POINT_IN_TIME_METRICS:
+        # Balances with no date column: we cannot tell periods apart, so the
+        # total across rows is only an approximation (it double counts when
+        # rows are repeated snapshots of the same balance).
+        value = _finite(stats.get("sum"))
+        if value is None:
+            value = _finite(stats.get("mean"))
+        status = MetricStatus.ESTIMATED
+        notes.append(
+            "Balance summed across rows (no date column to pick the latest period) — approximate."
+        )
 
     else:  # transactional or unknown
         # Sum for flow (revenue = sum of all transactions), mean for percent.
@@ -300,7 +320,12 @@ def _extract_latest_value(
     column_name: str,
     date_columns: List[Dict[str, Any]],
 ) -> Optional[float]:
-    """Return the value of ``column_name`` in the most recent row."""
+    """Return the total of ``column_name`` across the rows on the latest date.
+
+    One row per entity per date is common (several companies, branches or
+    accounts), so the latest balance is the sum over the latest date, not a
+    single arbitrary row.
+    """
     if df is None or df.empty or not date_columns:
         return None
     if column_name not in df.columns:
@@ -309,11 +334,14 @@ def _extract_latest_value(
     if date_col not in df.columns:
         return None
     try:
-        dates = pd.to_datetime(df[date_col], errors="coerce")
-        latest_idx = dates.idxmax()
-        if pd.isna(latest_idx):
+        dates = safe_to_datetime(df[date_col], date_col, df)
+        latest = dates.max()
+        if pd.isna(latest):
             return None
-        return _finite(df.loc[latest_idx, column_name])
+        values = pd.to_numeric(df.loc[dates == latest, column_name], errors="coerce").dropna()
+        if values.empty:
+            return None
+        return _finite(values.sum())
     except Exception:  # noqa: BLE001
         return None
 

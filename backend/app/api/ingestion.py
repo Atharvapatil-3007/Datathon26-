@@ -12,14 +12,17 @@ Routes:
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app.analysis.cache_invalidation import invalidate_dataset_caches
 from app.api.auth import get_optional_user_id
 from app.config.settings import Settings, get_settings
 from app.ingestion.exceptions import DatasetNotFoundError, FileTooLargeError, IngestionError
@@ -196,6 +199,41 @@ async def upload_dataset(
 # ----------------------------------------------------------------------------
 # SQL ingest (no file)
 # ----------------------------------------------------------------------------
+_SQL_WRITE_KEYWORDS = re.compile(
+    r"\b(insert|update|delete|merge|drop|alter|create|truncate|replace|grant|revoke|attach|detach|"
+    r"pragma|vacuum|copy|call|exec|execute|into|lock|load_extension)\b",
+    re.IGNORECASE,
+)
+_TABLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$")
+
+
+def _validate_sql_request(payload: "SQLIngestRequest") -> Optional[str]:
+    """Return an error message if the SQL request is unsafe, else ``None``."""
+    url = payload.connection_string.strip().lower()
+    if url.startswith("sqlite"):
+        # A sqlite URL would let the caller read any database file on the server's disk.
+        return "SQLite connection strings are not allowed; connect to a database server instead."
+    if not payload.query and not payload.table_name:
+        return "Provide either `query` or `table_name`."
+    if payload.table_name and not _TABLE_NAME.match(payload.table_name.strip()):
+        return "`table_name` must be a plain table name (letters, digits, underscore, optional schema prefix)."
+    if payload.query:
+        # Strip comments and string literals before inspecting the statement.
+        q = re.sub(r"--[^\n]*|/\*.*?\*/", " ", payload.query, flags=re.S)
+        q_no_strings = re.sub(r"'(?:[^']|'')*'", "''", q).strip().rstrip(";").strip()
+        if ";" in q_no_strings:
+            return "Only a single SQL statement is allowed."
+        if not re.match(r"^(select|with)\b", q_no_strings, re.IGNORECASE):
+            return "Only read-only SELECT queries are allowed."
+        if _SQL_WRITE_KEYWORDS.search(q_no_strings):
+            return "The query contains a keyword that is not allowed in a read-only SELECT."
+    return None
+
+
+def _error_response(status_code: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status_code, content={"success": False, "error": {"code": code, "message": message}})
+
+
 @router_ingestion.post(
     "/sql",
     response_model=IngestionResponse,
@@ -207,11 +245,16 @@ async def ingest_sql(
     user_id: Optional[str] = Depends(get_optional_user_id),
     manager: IngestionManager = Depends(get_ingestion_manager),
 ) -> IngestionResponse:
-    if not payload.query and not payload.table_name:
-        raise HTTPException(
-            status_code=400,
-            detail="Provide either `query` or `table_name`",
+    settings = get_settings()
+    if not settings.sql_ingestion_enabled:
+        return _error_response(
+            403,
+            "SQL_INGESTION_DISABLED",
+            "External SQL ingestion is disabled. Set SQL_INGESTION_ENABLED=true in backend/.env to allow it.",
         )
+    problem = _validate_sql_request(payload)
+    if problem:
+        return _error_response(400, "SQL_REQUEST_REJECTED", problem)
 
     result, final_status = await run_in_threadpool(
         manager.ingest_sql,
@@ -275,6 +318,7 @@ async def delete_dataset(
     manager: IngestionManager = Depends(get_ingestion_manager),
 ):
     await run_in_threadpool(manager.delete_dataset, dataset_id, user_id=user_id)
+    invalidate_dataset_caches(dataset_id, drop_dataframe=True)
     return None
 
 
@@ -317,6 +361,7 @@ async def reprofile(
     payload = await run_in_threadpool(
         manager.reprofile_dataset, dataset_id, user_id=user_id
     )
+    invalidate_dataset_caches(dataset_id)
     return ProfileResponse(
         dataset_id=dataset_id,
         profile=payload,
@@ -371,7 +416,7 @@ async def update_dataset_domain(
         raise DatasetNotFoundError(f"Dataset '{dataset_id}' not found")
 
     profile = row.get("profile") or {}
-    mapping = map_columns_for_domain(norm, profile=profile)
+    mapping = await run_in_threadpool(map_columns_for_domain, norm, profile=profile)
     patch = {
         "business_domain": norm.value,
         "business_subcategory": payload.business_subcategory,
@@ -384,6 +429,7 @@ async def update_dataset_domain(
         patch,
         user_id=user_id,
     )
+    invalidate_dataset_caches(dataset_id)
     return {
         "dataset_id": dataset_id,
         "business_domain": norm.value,
@@ -413,7 +459,7 @@ async def get_dataset_mapping(
     meta = row.get("metadata") or {}
     domain = normalize_domain_id(business_domain) or normalize_domain_id(meta.get("business_domain")) or "general_business"
     overrides = meta.get("column_mapping") or {}
-    mapping = map_columns_for_domain(domain, profile=row.get("profile") or {}, overrides=overrides)
+    mapping = await run_in_threadpool(map_columns_for_domain, domain, profile=row.get("profile") or {}, overrides=overrides)
     domain_def = get_domain(domain)
     return {
         "dataset_id": dataset_id,
@@ -445,13 +491,16 @@ async def update_dataset_mapping(
     merged_overrides = dict(meta.get("column_mapping") or {})
     merged_overrides.update(payload.overrides)
 
-    mapping = map_columns_for_domain(domain, profile=row.get("profile") or {}, overrides=merged_overrides)
+    mapping = await run_in_threadpool(
+        map_columns_for_domain, domain, profile=row.get("profile") or {}, overrides=merged_overrides
+    )
     await run_in_threadpool(
         manager.supabase.update_dataset_metadata_fields,
         dataset_id,
         {"column_mapping": merged_overrides, "suggested_column_mapping": mapping.to_dict()},
         user_id=user_id,
     )
+    invalidate_dataset_caches(dataset_id)
     return {
         "dataset_id": dataset_id,
         "business_domain": mapping.domain.value,

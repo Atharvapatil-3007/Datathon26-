@@ -44,6 +44,7 @@ from app.ingestion.exceptions import (
 )
 from app.ingestion.loaders.sql_loader import SQLLoader
 from app.ingestion.validator import validate_dataset, validate_file
+from app.utils.errors import error_reference, redact
 from app.utils.logging import get_logger
 
 log = get_logger(__name__)
@@ -235,8 +236,9 @@ class IngestionManager:
             exc.details.setdefault("duration_ms", duration_ms)
             raise
         except Exception as exc:  # noqa: BLE001
-            log.exception("ingest_unexpected_failure", dataset_id=dataset_id)
-            msg = f"Unexpected ingestion failure: {exc}"
+            ref = error_reference()
+            log.exception("ingest_unexpected_failure", dataset_id=dataset_id, reference=ref)
+            msg = f"The dataset couldn't be processed because of a server error (reference {ref})."
             dataset.add_error(msg)
             self._safe_mark_failed(dataset, [msg])
             raise IngestionError(msg, code="INGESTION_ERROR", http_status=500) from exc
@@ -343,7 +345,9 @@ class IngestionManager:
             exc.details.setdefault("dataset_id", dataset_id)
             raise
         except Exception as exc:  # noqa: BLE001
-            msg = f"Unexpected SQL ingestion failure: {exc}"
+            ref = error_reference()
+            log.exception("sql_ingest_unexpected_failure", dataset_id=dataset_id, reference=ref)
+            msg = f"The SQL import couldn't be completed because of a server error (reference {ref})."
             dataset.add_error(msg)
             self._safe_mark_failed(dataset, [msg])
             raise IngestionError(msg, code="INGESTION_ERROR", http_status=500) from exc
@@ -387,7 +391,7 @@ class IngestionManager:
                 dataset_id=dataset.dataset_id,
                 error=str(exc),
             )
-            dataset.add_warning(f"Phase 2 profiling could not be completed: {exc}")
+            dataset.add_warning(f"Phase 2 profiling could not be completed: {redact(exc)}")
             return None
 
     def reprofile_dataset(

@@ -8,7 +8,7 @@ store, department), and MetricEvidence items.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
@@ -17,6 +17,7 @@ from app.analysis.domain_registry import BusinessDomain, DomainDefinition, get_d
 from app.analysis.evidence_generator import MetricEvidence, make_evidence
 from app.analysis.financial_calculator import safe_float, validate_dataset_records
 from app.analysis.types import MetricStatus
+from app.analysis.periods import DERIVED_PERIOD_COLUMN, parse_period, safe_to_datetime
 
 
 _POINT_IN_TIME_FIELDS = {
@@ -69,8 +70,9 @@ def extract_domain_metrics(
         overrides=mapping_overrides,
     )
     field_to_col = mapping.field_to_column
+    period_col = _resolve_period_column(df, field_to_col.get("period_date"))
 
-    period_start, period_end = _extract_period_range(profile, df, field_to_col.get("period_date"))
+    period_start, period_end = _extract_period_range(profile, df, period_col)
     reporting_period = (
         f"{period_start} to {period_end}"
         if period_start and period_end and period_start != period_end
@@ -94,7 +96,7 @@ def extract_domain_metrics(
     source_columns: Dict[str, List[str]] = {}
     evidence: List[MetricEvidence] = []
 
-    date_col = field_to_col.get("period_date")
+    date_col = period_col
     row_count = int(len(df)) if df is not None else int((profile or {}).get("overview", {}).get("rows") or 0)
 
     for fid, col_name in field_to_col.items():
@@ -175,7 +177,7 @@ def _aggregate_field(
             # If entity_col exists and has multiple entities, sum latest per entity
             if entity_col and entity_col in df.columns:
                 working = df[[entity_col, date_col, col_name]].copy()
-                working["_dt"] = pd.to_datetime(working[date_col], errors="coerce")
+                working["_dt"] = safe_to_datetime(working[date_col], date_col, working)
                 working["_val"] = pd.to_numeric(working[col_name], errors="coerce")
                 working = working.dropna(subset=["_val"]).sort_values("_dt")
                 if not working.empty:
@@ -185,7 +187,7 @@ def _aggregate_field(
                     ]
             # Otherwise take latest row across periods
             working = df[[date_col, col_name]].copy()
-            working["_dt"] = pd.to_datetime(working[date_col], errors="coerce")
+            working["_dt"] = safe_to_datetime(working[date_col], date_col, working)
             working["_val"] = pd.to_numeric(working[col_name], errors="coerce")
             working = working.dropna(subset=["_dt", "_val"]).sort_values("_dt")
             if not working.empty:
@@ -195,6 +197,12 @@ def _aggregate_field(
                     "Latest reported period snapshot."
                 ]
 
+        if fid in _POINT_IN_TIME_FIELDS:
+            # A balance with no date column: summing rows may double count
+            # repeated snapshots, so flag it as an approximation.
+            return float(series.sum()), MetricStatus.ESTIMATED, [
+                "Balance summed across rows (no date column to pick the latest period) - approximate."
+            ]
         return float(series.sum()), MetricStatus.REPORTED, ["Summed across dataset rows."]
 
     # Fallback to Phase 2 profile stats if df isn't available
@@ -240,7 +248,7 @@ def _build_entity_breakdown(
                 entry[fid] = float(s.mean())
             elif fid in _POINT_IN_TIME_FIELDS and date_col and date_col in sub_df.columns and len(sub_df) > 1:
                 tmp = sub_df[[date_col, col_name]].copy()
-                tmp["_dt"] = pd.to_datetime(tmp[date_col], errors="coerce")
+                tmp["_dt"] = safe_to_datetime(tmp[date_col], date_col, tmp)
                 tmp["_v"] = pd.to_numeric(tmp[col_name], errors="coerce")
                 tmp = tmp.dropna(subset=["_v"]).sort_values("_dt")
                 entry[fid] = float(tmp["_v"].iloc[-1]) if not tmp.empty else float(s.iloc[-1])
@@ -250,13 +258,41 @@ def _build_entity_breakdown(
     return rows_out
 
 
+def _resolve_period_column(df: Optional[pd.DataFrame], mapped: Optional[str]) -> Optional[str]:
+    """The column to use as the time axis.
+
+    The mapped "period" column may be a bare ``month`` (1-12) or ``year``
+    that is not a date on its own; then fall back to the period derived from
+    year + month (``periods.derive_period_column``).
+    """
+    if df is None:
+        return mapped
+    # The mapped column must be a date *on its own*: parts of the engine work
+    # on sub-frames that don't carry the companion year column.
+    if mapped and mapped in df.columns and parse_period(df[mapped], mapped) is not None:
+        # A bare year is coarser than year + month: prefer the derived period.
+        if DERIVED_PERIOD_COLUMN in df.columns and mapped in _derived_sources(df):
+            return DERIVED_PERIOD_COLUMN
+        return mapped
+    if DERIVED_PERIOD_COLUMN in df.columns:
+        return DERIVED_PERIOD_COLUMN
+    return None if mapped and mapped in df.columns else mapped
+
+
+def _derived_sources(df: pd.DataFrame) -> List[str]:
+    from app.analysis.periods import find_year_column
+
+    year = find_year_column(df)
+    return [year] if year else []
+
+
 def _extract_period_range(
     profile: Optional[Dict[str, Any]],
     df: Optional[pd.DataFrame],
     date_col: Optional[str],
 ) -> tuple[Optional[str], Optional[str]]:
     if df is not None and date_col and date_col in df.columns:
-        parsed = pd.to_datetime(df[date_col], errors="coerce").dropna()
+        parsed = safe_to_datetime(df[date_col], date_col, df).dropna()
         if not parsed.empty:
             return parsed.min().strftime("%Y-%m-%d"), parsed.max().strftime("%Y-%m-%d")
     for c in (profile or {}).get("column_profiles") or []:

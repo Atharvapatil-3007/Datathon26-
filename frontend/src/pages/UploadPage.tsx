@@ -179,6 +179,8 @@ export default function UploadPage() {
               <input
                 ref={inputRef}
                 type="file"
+                tabIndex={-1}
+                aria-hidden="true"
                 className="hidden"
                 accept={ACCEPTED_EXTS.join(",")}
                 onChange={onInputChange}

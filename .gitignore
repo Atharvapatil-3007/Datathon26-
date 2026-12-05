@@ -39,3 +39,13 @@ Thumbs.db
 # --- Build ---
 dist/
 build/
+
+# --- Frontend tooling ---
+# npm is the package manager (CI uses package-lock.json); keep pnpm/yarn
+# lockfiles and TypeScript incremental build info out of the repo.
+*.tsbuildinfo
+pnpm-lock.yaml
+pnpm-workspace.yaml
+yarn.lock
+# The backend has no Node dependencies.
+backend/package-lock.json

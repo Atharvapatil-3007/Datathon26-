@@ -34,6 +34,8 @@ from app.analysis.insight_engine import generate_self_insights
 from app.analysis.metric_extractor import ExtractionResult, extract_metrics
 from app.analysis.ratio_engine import compute_ratios
 from app.analysis.trend_analyzer import analyze_trends
+from app.analysis.dataset_loader import data_load_warnings
+from app.analysis.sanity_checks import balance_sheet_checks
 from app.analysis.types import (
     AnalysisMode,
     AnalysisResult,
@@ -193,7 +195,15 @@ def run_self_analysis(
     if resolved_domain != BusinessDomain.GENERAL_BUSINESS and domain_result.analyst_report:
         summary = f"[{domain_result.domain_display_name}] {domain_result.analyst_report.sections[0].summary}"
 
-    all_warnings = list(dict.fromkeys(list(extraction.warnings) + list(domain_result.warnings) + domain_warnings))
+    all_warnings = list(
+        dict.fromkeys(
+            data_load_warnings(row)
+            + list(extraction.warnings)
+            + list(domain_result.warnings)
+            + domain_warnings
+            + balance_sheet_checks(extraction.value_map)
+        )
+    )
 
     result = AnalysisResult(
         mode=AnalysisMode.SELF_ANALYSIS,

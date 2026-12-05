@@ -77,12 +77,16 @@ class _ContextCache:
                 context=ctx, expires_at=time.time() + _CACHE_TTL_SECONDS
             )
 
-    def invalidate(self, dataset_id: str) -> None:
-        """Drop any cache entry that references ``dataset_id``."""
+    def invalidate(self, dataset_id: str) -> int:
+        """Drop every entry built from ``dataset_id`` (as primary, secondary or market)."""
+        dropped = 0
         with self._lock:
             for key in list(self._entries):
-                if dataset_id in key:
+                # key = user|mode|primary|secondary|market|domain (see _cache_key)
+                if dataset_id in key.split("|")[2:5]:
                     self._entries.pop(key, None)
+                    dropped += 1
+        return dropped
 
     def clear(self) -> None:
         with self._lock:
@@ -95,6 +99,11 @@ _cache = _ContextCache()
 def clear_context_cache() -> None:
     """Test helper to reset the cache between runs."""
     _cache.clear()
+
+
+def invalidate_context_cache(dataset_id: str) -> int:
+    """Forget chat contexts built from ``dataset_id``; returns how many."""
+    return _cache.invalidate(dataset_id)
 
 
 # ---------------------------------------------------------------------------
@@ -150,13 +159,14 @@ def build_context(
     market_display_name: Optional[str] = None,
     business_domain: Optional[str] = None,
     force_refresh: bool = False,
+    user_id: Optional[str] = None,
 ) -> ChatContext:
     """Return a ``ChatContext`` for the requested (mode, dataset) combination.
 
     Uses an in-process cache. Set ``force_refresh=True`` to bust it.
     """
     mode = _normalise_mode(analysis_mode)
-    key = _cache_key(mode, dataset_id, secondary_dataset_id, market_dataset_id, business_domain)
+    key = _cache_key(mode, dataset_id, secondary_dataset_id, market_dataset_id, business_domain, user_id)
     if not force_refresh:
         cached = _cache.get(key)
         if cached:
@@ -172,7 +182,7 @@ def build_context(
         business_domain=business_domain,
     )
 
-    primary_entity = _build_entity_context(dataset_id, primary_display_name)
+    primary_entity = _build_entity_context(dataset_id, primary_display_name, user_id)
     secondary_entity: Optional[EntityContext] = None
     market_entity: Optional[EntityContext] = None
     analysis_result: Optional[AnalysisResult] = None
@@ -185,7 +195,7 @@ def build_context(
                 "'secondary_dataset_id'.",
                 code="MISSING_SECONDARY_DATASET",
             )
-        secondary_entity = _build_entity_context(secondary_dataset_id, secondary_display_name)
+        secondary_entity = _build_entity_context(secondary_dataset_id, secondary_display_name, user_id)
         try:
             analysis_result = run_merger_analysis(
                 dataset_id,
@@ -196,7 +206,7 @@ def build_context(
             )
         except Exception as exc:  # noqa: BLE001
             log.warning("chatbot_merger_analysis_failed_soft", error=str(exc))
-            warnings.append(f"Merger analysis could not be assembled: {exc}")
+            warnings.append("The merger analysis could not be assembled for this pair of datasets.")
 
     elif mode == AnalysisMode.COMPETITOR_MARKET_BENCHMARK:
         if not secondary_dataset_id:
@@ -205,9 +215,9 @@ def build_context(
                 "Provide 'secondary_dataset_id'.",
                 code="MISSING_COMPETITOR_DATASET",
             )
-        secondary_entity = _build_entity_context(secondary_dataset_id, secondary_display_name)
+        secondary_entity = _build_entity_context(secondary_dataset_id, secondary_display_name, user_id)
         if market_dataset_id:
-            market_entity = _build_entity_context(market_dataset_id, market_display_name)
+            market_entity = _build_entity_context(market_dataset_id, market_display_name, user_id)
         try:
             analysis_result = run_benchmark_analysis(
                 dataset_id,
@@ -221,7 +231,7 @@ def build_context(
             )
         except Exception as exc:  # noqa: BLE001
             log.warning("chatbot_benchmark_analysis_failed_soft", error=str(exc))
-            warnings.append(f"Benchmark analysis could not be assembled: {exc}")
+            warnings.append("The benchmark analysis could not be assembled for these datasets.")
 
     else:
         # Self analysis
@@ -233,7 +243,7 @@ def build_context(
             )
         except Exception as exc:  # noqa: BLE001
             log.warning("chatbot_self_analysis_failed_soft", error=str(exc))
-            warnings.append(f"Self analysis could not be assembled: {exc}")
+            warnings.append("The self analysis could not be assembled for this dataset.")
 
     meta = primary_entity.row.get("metadata") or {}
     eff_domain = business_domain or meta.get("business_domain")
@@ -283,9 +293,9 @@ def build_context(
 # Per-entity build
 # ---------------------------------------------------------------------------
 def _build_entity_context(
-    dataset_id: str, display_name: Optional[str] = None
+    dataset_id: str, display_name: Optional[str] = None, user_id: Optional[str] = None
 ) -> EntityContext:
-    row, df = load_dataset_bundle(dataset_id)
+    row, df = load_dataset_bundle(dataset_id, user_id=user_id)
     profile = row.get("profile") or {}
     label = display_name or row.get("original_filename") or dataset_id
 
@@ -338,8 +348,9 @@ def _cache_key(
     secondary: Optional[str],
     market: Optional[str],
     business_domain: Optional[str] = None,
+    user_id: Optional[str] = None,
 ) -> str:
-    return f"{mode.value}|{primary}|{secondary or ''}|{market or ''}|{business_domain or ''}"
+    return f"{user_id or ''}|{mode.value}|{primary}|{secondary or ''}|{market or ''}|{business_domain or ''}"
 
 
 def _normalise_mode(value: Optional[str]) -> AnalysisMode:

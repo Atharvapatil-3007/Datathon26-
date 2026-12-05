@@ -10,12 +10,8 @@ import {
   Tooltip,
 } from "recharts";
 import { Card } from "@/components/ui/Card";
-import {
-  MetricStatusBadge,
-  PriorityBadge,
-} from "@/components/ui/StatusBadges";
+import { MetricStatusBadge } from "@/components/ui/StatusBadges";
 import { ScoreRing, scoreLabel } from "@/components/ui/ScoreRing";
-import { InsightCard } from "@/components/ui/InsightCard";
 import { AXIS_TICK, CHART_COLORS, RECHARTS_TOOLTIP } from "@/components/charts/chartTheme";
 import {
   fmtCompactCurrency,
@@ -25,8 +21,6 @@ import {
 } from "@/lib/format";
 import type {
   AnalysisHealthScore,
-  AnalysisInsight,
-  AnalysisPriority,
   LabeledMetric,
   MetricUnit,
 } from "@/lib/types";
@@ -50,45 +44,6 @@ export function formatMetricValue(
     default:
       return fmtDecimal(value, 2);
   }
-}
-
-export function MetricTile({
-  metric,
-  compact = false,
-  emphasise,
-}: {
-  metric: LabeledMetric;
-  compact?: boolean;
-  emphasise?: boolean;
-}) {
-  return (
-    <div
-      className={clsx(
-        "p-4 transition-colors",
-        emphasise
-          ? "bg-bg-elev border-t-2 border-t-brand"
-          : "bg-bg-card hover:bg-bg-elev/60",
-      )}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <div className="text-xs font-medium text-ink-muted truncate">{metric.display_name}</div>
-        <MetricStatusBadge value={metric.status} />
-      </div>
-      <div
-        className={clsx(
-          "mt-1.5 font-mono font-medium tracking-tight text-ink tabular-nums",
-          compact ? "text-lg" : "text-2xl",
-        )}
-      >
-        {formatMetricValue(metric.value, metric.unit)}
-      </div>
-      {metric.notes.length > 0 && !compact && (
-        <div className="text-[11px] text-ink-faint mt-1 line-clamp-2 leading-snug">
-          {metric.notes[0]}
-        </div>
-      )}
-    </div>
-  );
 }
 
 export function HealthCard({
@@ -292,167 +247,6 @@ export function RatiosTable({
   );
 }
 
-export function InsightsCard({
-  insights,
-  recommendations,
-}: {
-  insights: AnalysisInsight[];
-  recommendations: AnalysisInsight[];
-}) {
-  const observations = insights.filter((i) => i.kind === "observation");
-  const analyses = insights.filter((i) => i.kind === "analysis");
-
-  if (
-    observations.length === 0 &&
-    analyses.length === 0 &&
-    recommendations.length === 0
-  ) {
-    return (
-      <Card eyebrow="Insight engine" title="Insights & recommendations">
-        <p className="text-sm text-ink-muted">
-          The insight engine had nothing material to flag for this dataset.
-        </p>
-      </Card>
-    );
-  }
-
-  return (
-    <Card
-      eyebrow="Insight engine"
-      title="Insights & recommendations"
-      subtitle="What the data shows, what it implies, and prioritized next actions."
-      bodyClassName="p-0"
-    >
-      <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line">
-        <InsightColumn
-          heading="Observations"
-          hint="What the data directly shows."
-          items={observations}
-          kind="observation"
-        />
-        <InsightColumn
-          heading="Analysis"
-          hint="What the numbers imply."
-          items={analyses}
-          kind="analysis"
-        />
-        <InsightColumn
-          heading="Recommendations"
-          hint="What to investigate or improve."
-          items={recommendations}
-          kind="recommendation"
-        />
-      </div>
-    </Card>
-  );
-}
-
-function InsightColumn({
-  heading,
-  hint,
-  items,
-  kind,
-}: {
-  heading: string;
-  hint: string;
-  items: AnalysisInsight[];
-  kind: "observation" | "analysis" | "recommendation";
-}) {
-  return (
-    <div className="p-5">
-      <div className="mb-3 flex items-baseline justify-between">
-        <div>
-          <div className="text-sm font-display font-semibold text-ink">{heading}</div>
-          <div className="text-[11px] text-ink-faint mt-0.5">{hint}</div>
-        </div>
-        <span className="font-mono text-[11px] text-ink-faint tabular-nums">{items.length}</span>
-      </div>
-      {items.length === 0 ? (
-        <p className="text-xs text-ink-faint">Nothing to flag.</p>
-      ) : (
-        <div className="space-y-2.5">
-          {items.map((i, idx) => (
-            <InsightCard
-              key={`${i.text}-${idx}`}
-              kind={kind}
-              title={i.text}
-              priority={i.priority}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function SwotBoard({
-  strengths,
-  weaknesses,
-  opportunities,
-  risks,
-}: {
-  strengths: string[];
-  weaknesses: string[];
-  opportunities: string[];
-  risks: string[];
-}) {
-  return (
-    <Card
-      eyebrow="Strategic matrix"
-      title="SWOT & risk posture"
-      subtitle="Structured scan surfaced directly from underlying metrics and ratios."
-      bodyClassName="p-0"
-    >
-      <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-x divide-line">
-        <SwotList title="Strengths" items={strengths} tone="good" />
-        <SwotList title="Weaknesses" items={weaknesses} tone="warn" />
-        <SwotList title="Opportunities" items={opportunities} tone="info" />
-        <SwotList title="Risks" items={risks} tone="bad" />
-      </div>
-    </Card>
-  );
-}
-
-function SwotList({
-  title,
-  items,
-  tone,
-}: {
-  title: string;
-  items: string[];
-  tone: "good" | "warn" | "info" | "bad";
-}) {
-  const toneMap = {
-    good: { text: "text-good", dot: "bg-good", top: "border-t-2 border-t-good" },
-    warn: { text: "text-warn", dot: "bg-warn", top: "border-t-2 border-t-warn" },
-    info: { text: "text-info", dot: "bg-info", top: "border-t-2 border-t-info" },
-    bad: { text: "text-bad", dot: "bg-bad", top: "border-t-2 border-t-bad" },
-  } as const;
-  const t = toneMap[tone];
-  return (
-    <div className={clsx("p-5 bg-bg-card", t.top)}>
-      <div className="flex items-center justify-between mb-2.5">
-        <span className={clsx("text-xs font-display font-semibold", t.text)}>
-          {title}
-        </span>
-        <span className="font-mono text-xs text-ink-faint tabular-nums">{items.length}</span>
-      </div>
-      {items.length === 0 ? (
-        <p className="text-xs text-ink-faint">None identified.</p>
-      ) : (
-        <ul className="space-y-1.5 text-sm text-ink-muted">
-          {items.map((s, i) => (
-            <li key={`${s}-${i}`} className="flex items-start gap-2 leading-snug">
-              <span className={clsx("mt-1.5 h-1.5 w-1.5 rounded-full shrink-0", t.dot)} />
-              <span>{s}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 export function ConfidenceFooter({
   overall,
   coverage,
@@ -526,8 +320,4 @@ export function Section({
       {children}
     </Card>
   );
-}
-
-export function PriorityChip({ value }: { value: AnalysisPriority }) {
-  return <PriorityBadge value={value} />;
 }

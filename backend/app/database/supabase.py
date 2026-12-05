@@ -358,6 +358,42 @@ class _Backend:
 # ---------------------------------------------------------------------------
 # Supabase (real) backend
 # ---------------------------------------------------------------------------
+_NEW_KEY_PREFIXES = ("sb_secret_", "sb_publishable_")
+
+
+def _allow_new_api_keys() -> None:
+    """Let older supabase-py accept Supabase's new API keys (``sb_secret_...``).
+
+    supabase-py 2.9.x rejects any key that isn't shaped like a JWT, using a
+    local regex, before sending a single request. The new keys aren't JWTs,
+    but the Supabase gateway accepts them as long as the ``Authorization``
+    header carries exactly the same value as the ``apikey`` header, which is
+    what this client version sends. So only that local check is in the way.
+    This relaxes it for new-format keys alone; any other key is checked as
+    before. It's a no-op if the installed package has no such check.
+    """
+    try:
+        import supabase._sync.client as sync_client
+    except ImportError:  # pragma: no cover - optional dependency
+        return
+    current = getattr(sync_client, "re", None)
+    if current is None or getattr(current, "_allows_new_supabase_keys", False):
+        return
+
+    class _KeyCheckRe:
+        _allows_new_supabase_keys = True
+
+        def __getattr__(self, name):
+            return getattr(current, name)
+
+        def match(self, pattern, string, flags=0):
+            if isinstance(string, str) and string.startswith(_NEW_KEY_PREFIXES):
+                return current.match(r".+", string)
+            return current.match(pattern, string, flags)
+
+    sync_client.re = _KeyCheckRe()
+
+
 class _SupabaseBackend(_Backend):
     def __init__(self, settings: Settings) -> None:
         try:
@@ -370,6 +406,7 @@ class _SupabaseBackend(_Backend):
         self.settings = settings
         self.bucket = settings.supabase_storage_bucket
         self._bucket_verified = False
+        _allow_new_api_keys()
         try:
             self.client: "Client" = create_client(  # type: ignore[name-defined]
                 settings.supabase_url,
@@ -381,7 +418,7 @@ class _SupabaseBackend(_Backend):
                 f"({type(exc).__name__}: {exc}). "
                 "Check that SUPABASE_URL points at your project (e.g. "
                 "https://xxxxx.supabase.co) and that SUPABASE_SERVICE_ROLE_KEY "
-                "is the long 'service_role' JWT from Project Settings -> API. "
+                "is your secret key (sb_secret_...) or the legacy 'service_role' JWT from Project Settings -> API Keys. "
                 "To fall back to local storage for dev, blank both values in .env."
             ) from exc
 

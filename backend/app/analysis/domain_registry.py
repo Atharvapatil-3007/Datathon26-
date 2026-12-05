@@ -562,7 +562,7 @@ def _it_services_fields() -> Dict[str, CanonicalFieldDef]:
         "recurring_revenue": CanonicalFieldDef("recurring_revenue", "Recurring Revenue", "currency", False, _pat("recurring revenue", "subscription revenue", "retainer revenue")),
         "mrr": CanonicalFieldDef("mrr", "Monthly Recurring Revenue (MRR)", "currency", False, _pat("mrr", "monthly recurring revenue")),
         "arr": CanonicalFieldDef("arr", "Annual Recurring Revenue (ARR)", "currency", False, _pat("arr", "annual recurring revenue")),
-        "customers": CanonicalFieldDef("customers", "Active Customers", "count", False, _pat("customers", "active customers", "clients", "accounts")),
+        "customers": CanonicalFieldDef("customers", "Active Customers", "count", False, _pat("customers", "active customers", "clients", "customer accounts", "active accounts", "client accounts")),
         "churned_customers": CanonicalFieldDef("churned_customers", "Churned Customers", "count", False, _pat("churned customers", "lost customers", "churn count")),
         "churn_rate_pct": CanonicalFieldDef("churn_rate_pct", "Churn Rate (%)", "percent", False, _pat("churn rate", "churn pct", "logo churn", "revenue churn")),
         "retention_rate_pct": CanonicalFieldDef("retention_rate_pct", "Retention Rate (%)", "percent", False, _pat("retention rate", "customer retention", "nrr")),

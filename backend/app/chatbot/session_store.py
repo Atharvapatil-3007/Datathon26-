@@ -42,6 +42,8 @@ class SessionState:
     analysis_mode: Optional[str] = None
     secondary_dataset_id: Optional[str] = None
     market_dataset_id: Optional[str] = None
+    # Who created the session (``X-User-Id``); None = unscoped caller.
+    owner_id: Optional[str] = None
 
     history: Deque[ChatMessage] = field(default_factory=lambda: deque(maxlen=MAX_HISTORY))
 
@@ -93,9 +95,14 @@ class SessionStore:
         analysis_mode: Optional[str] = None,
         secondary_dataset_id: Optional[str] = None,
         market_dataset_id: Optional[str] = None,
+        owner_id: Optional[str] = None,
     ) -> SessionState:
         with self._lock:
             self._sweep_expired_locked()
+            existing = self._sessions.get(session_id) if session_id else None
+            if existing is not None and existing.owner_id != owner_id:
+                # Someone else's session id: never reuse it, start a fresh one.
+                session_id = None
             if session_id and session_id in self._sessions:
                 state = self._sessions[session_id]
                 # Refresh dataset context if the client provided new values.
@@ -127,6 +134,7 @@ class SessionStore:
                 analysis_mode=analysis_mode,
                 secondary_dataset_id=secondary_dataset_id or None,
                 market_dataset_id=market_dataset_id or None,
+                owner_id=owner_id,
             )
             self._sessions[new_id] = state
             return state

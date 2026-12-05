@@ -1,4 +1,4 @@
-import { ReactNode, useState } from "react";
+import { ReactNode } from "react";
 import clsx from "clsx";
 
 export interface TabItem<TId extends string = string> {
@@ -71,11 +71,6 @@ export function Tabs<TId extends string>({
       })}
     </div>
   );
-}
-
-export function useTabs<TId extends string>(items: TabItem<TId>[], initial?: TId) {
-  const [active, setActive] = useState<TId>(initial ?? items[0].id);
-  return { active, setActive };
 }
 
 export function TabPanel({

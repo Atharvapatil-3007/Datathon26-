@@ -34,6 +34,9 @@ from app.analysis.types import (
     SynergyItem,
 )
 from app.chatbot.context_builder import ChatContext, EntityContext
+from app.utils.errors import error_reference
+from app.utils.logging import get_logger
+from app.analysis.periods import safe_to_datetime
 from app.chatbot.types import (
     AnswerClassification,
     CalculationTrace,
@@ -164,13 +167,15 @@ def answer(query: ClassifiedQuery, context: ChatContext) -> EvidenceBundle:
     handler = dispatchers.get(intent, _handle_unsupported)
     try:
         return handler(query, context)
-    except Exception as exc:  # noqa: BLE001
+    except Exception:  # noqa: BLE001
+        ref = error_reference()
+        get_logger(__name__).exception("chatbot_query_handler_failed", intent=str(intent), reference=ref)
         return EvidenceBundle(
             intent=intent,
             classification=AnswerClassification.UNAVAILABLE,
             confidence=ConfidenceLevel.NONE,
             headline="I hit an error trying to answer that question.",
-            notes=[str(exc)],
+            notes=[f"Server error (reference {ref})."],
         )
 
 
@@ -1544,7 +1549,7 @@ def _metric_by_period(
         )
 
     try:
-        dates = pd.to_datetime(df[date_col], errors="coerce")
+        dates = safe_to_datetime(df[date_col], date_col, df)
     except Exception:  # noqa: BLE001
         return None, period.label, "Date column could not be parsed."
 
@@ -1645,7 +1650,7 @@ def _derive_trend(entity_ctx: EntityContext, metric_id: MetricId) -> Optional[Tr
     if column not in entity_ctx.df.columns:
         return None
     try:
-        dates = pd.to_datetime(entity_ctx.df[entity_ctx.date_column], errors="coerce")
+        dates = safe_to_datetime(entity_ctx.df[entity_ctx.date_column], entity_ctx.date_column, entity_ctx.df)
     except Exception:  # noqa: BLE001
         return None
     values = pd.to_numeric(entity_ctx.df[column], errors="coerce")

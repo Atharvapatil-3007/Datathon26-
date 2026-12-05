@@ -1034,3 +1034,153 @@ export interface ChatSuggestionsPayload {
   last_intent?: string | null;
   limit?: number;
 }
+
+// ---------------------------------------------------------------------------
+// AI analyst (Groq agents)
+// ---------------------------------------------------------------------------
+export interface AIStatus {
+  enabled: boolean;
+  provider: string;
+  models: string[];
+  chat_enabled: boolean;
+  setup_hint: string | null;
+}
+
+export interface AIKeyField {
+  field: string;
+  meaning: string;
+  why_it_matters: string;
+}
+
+/** Output of the Data Understanding agent. */
+export interface AIUnderstanding {
+  business_summary: string;
+  revenue_model: string;
+  industry: string;
+  what_a_row_is: string;
+  entities: string;
+  time_coverage: string;
+  key_fields: AIKeyField[];
+  how_to_read_totals: string;
+  data_caveats: string[];
+}
+
+export type AIVerdict = "strong" | "stable" | "mixed" | "weak" | "critical";
+
+/** Output of the Financial Analyst agent. */
+export interface AIReport {
+  headline: string;
+  verdict: AIVerdict;
+  verdict_reason: string;
+  executive_summary: string;
+  key_numbers: { label: string; value: string; meaning: string }[];
+  story: { title: string; explanation: string }[];
+  working_well: { point: string; evidence: string }[];
+  needs_attention: { point: string; evidence: string; why_it_matters: string; severity: AnalysisPriority }[];
+  actions: { action: string; why: string; expected_impact: string; priority: AnalysisPriority; timeframe: string }[];
+  questions_to_ask: string[];
+  limitations: string[];
+}
+
+export interface AIExplanation {
+  mode: AnalysisMode;
+  understanding: AIUnderstanding;
+  report: AIReport;
+  meta: {
+    provider: string;
+    models: string[];
+    generated_at: string;
+    duration_ms: number;
+    cached: boolean;
+    grounding: { numbers_checked: number; unverified: string[]; grounded: boolean };
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Solutions for weaknesses & risks (POST /analysis/solutions)
+// ---------------------------------------------------------------------------
+export type SolutionLevel = "low" | "medium" | "high";
+
+export interface SolutionProjection {
+  revenue: number | null;
+  net_profit: number | null;
+  net_margin: number | null;
+  profit_delta: number | null;
+  one_off_cash: number | null;
+  first_year_cash: number | null;
+  upfront_cost: number | null;
+  operating_cash_flow: number | null;
+  free_cash_flow: number | null;
+  current_ratio: number | null;
+  debt_to_equity: number | null;
+  interest_coverage: number | null;
+}
+
+export interface SolutionTimelinePoint {
+  month: number;
+  cumulative_gain: number;
+  net_margin: number | null;
+}
+
+export interface SolutionOption {
+  id: string;
+  title: string;
+  summary: string;
+  steps: string[];
+  assumptions: string[];
+  downside: string;
+  effort: SolutionLevel;
+  cost: SolutionLevel;
+  risk: SolutionLevel;
+  timeframe_months: number;
+  kpi_after: number | null;
+  gap_closed_pct: number | null;
+  projected: SolutionProjection;
+  scores: { impact: number; speed: number; ease: number; safety: number; overall: number };
+  payback_month: number | null;
+  timeline: SolutionTimelinePoint[];
+}
+
+export interface SolutionKpi {
+  id: string;
+  label: string;
+  unit: "percent" | "ratio" | "currency";
+  direction: "higher" | "lower";
+  current: number | null;
+  healthy: number | null;
+  healthy_text: string;
+}
+
+export interface SolutionIssue {
+  id: string;
+  source: "weakness" | "risk";
+  title: string;
+  description: string;
+  severity: AnalysisPriority;
+  category: string;
+  category_label: string;
+  duplicate_of: string | null;
+  kpi: SolutionKpi;
+  explanation: { what: string; why_it_matters: string; causes: string[]; if_ignored: string };
+  options: SolutionOption[];
+  recommended: string;
+  recommendation: { why: string; first_steps: string[]; watch: string[]; pair_with: string | null };
+  combined: {
+    title: string;
+    option_ids: string[];
+    kpi_after: number | null;
+    projected: SolutionProjection;
+    payback_month: number | null;
+    timeline: SolutionTimelinePoint[];
+  } | null;
+}
+
+export interface SolutionPlans {
+  basis: string;
+  months: number | null;
+  baseline: SolutionProjection;
+  notes: string[];
+  disclaimer: string;
+  issues: SolutionIssue[];
+}
+

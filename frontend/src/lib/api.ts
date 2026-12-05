@@ -5,7 +5,10 @@
  * always call relative paths — no CORS, no base URL juggling.
  */
 
+import { forgetDataset } from "./assistantContext";
 import type {
+  AIExplanation,
+  AIStatus,
   AnalysisOptionsResponse,
   AnalysisResult,
   ApiErrorPayload,
@@ -22,7 +25,9 @@ import type {
   InvestmentEvaluation,
   ProfileResponse,
   ScenarioOutcome,
+  SolutionPlans,
 } from "./types";
+import { getAccessToken, handleUnauthorized } from "./auth";
 
 // ---------------------------------------------------------------------------
 // ApiError — thrown for every non-2xx response
@@ -56,11 +61,13 @@ async function request<T>(
 ): Promise<T> {
   let response: Response;
   try {
+    const token = await getAccessToken();
     response = await fetch(path, {
       ...init,
       signal,
       headers: {
         Accept: "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(init.headers ?? {}),
       },
     });
@@ -85,6 +92,8 @@ async function request<T>(
   if (!response.ok) {
     const payload = body as ApiErrorPayload | null;
     const err = payload?.error;
+    // Session missing / expired / revoked: drop it so the app shows sign-in.
+    if (response.status === 401) handleUnauthorized();
     throw new ApiError(
       err?.message ?? `Request failed with status ${response.status}`,
       response.status,
@@ -152,7 +161,11 @@ export const api = {
       `/api/v1/datasets/${encodeURIComponent(datasetId)}`,
       { method: "GET" },
       signal,
-    );
+    ).catch((err: unknown) => {
+      // Deleted elsewhere (another tab / device): stop linking to it.
+      if (err instanceof ApiError && err.status === 404) forgetDataset(datasetId);
+      throw err;
+    });
   },
 
   deleteDataset(datasetId: string, signal?: AbortSignal): Promise<void> {
@@ -412,6 +425,37 @@ export const api = {
     return request<ChatSessionResponse>(
       `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}`,
       { method: "GET" },
+      signal,
+    );
+  },
+
+  // -------------------------------------------------------------------------
+  // AI analyst (Groq agents)
+  // -------------------------------------------------------------------------
+  aiStatus(signal?: AbortSignal): Promise<AIStatus> {
+    return request<AIStatus>("/api/v1/ai/status", { method: "GET" }, signal);
+  },
+
+  analysisSolutions(analysis: AnalysisResult, signal?: AbortSignal): Promise<SolutionPlans> {
+    return request<SolutionPlans>(
+      "/api/v1/analysis/solutions",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ analysis }),
+      },
+      signal,
+    );
+  },
+
+  aiExplain(analysis: AnalysisResult, refresh = false, signal?: AbortSignal): Promise<AIExplanation> {
+    return request<AIExplanation>(
+      "/api/v1/ai/explain",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ analysis, refresh }),
+      },
       signal,
     );
   },

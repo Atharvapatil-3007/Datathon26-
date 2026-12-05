@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { YourCompanyCard } from "@/components/analysis/YourCompanyCard";
+import { useDomainSave } from "@/components/analysis/useDomainSave";
+import { useParams } from "react-router-dom";
 import clsx from "clsx";
 import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { Button } from "@/components/ui/Button";
+import { Button, LinkButton } from "@/components/ui/Button";
 import { InlineDatasetInput } from "@/components/InlineDatasetInput";
 import { ErrorBanner, InfoBanner, ProgressLoader } from "@/components/ui/States";
 import { DomainSelectorCard, type MappingTarget } from "@/components/analysis/DomainSelectorCard";
 import { MergerAnalysisView } from "@/components/analysis/MergerAnalysisView";
-import { ChatPanel } from "@/components/chat/ChatPanel";
+import { AskAI } from "@/components/chat/AskAI";
 import { api, ApiError } from "@/lib/api";
+import { loadDomainCatalog, useDomainCatalog } from "@/lib/domainCatalog";
 import { rememberAnalysis, rememberDataset } from "@/lib/assistantContext";
 import { resolveInitialDomain, setStoredDomainSelection } from "@/lib/domainSelection";
 import type {
   AnalysisResult,
-  BusinessDomainDescriptor,
   DatasetSummary,
   MergerDomainAnalysisPayload,
 } from "@/lib/types";
@@ -43,7 +45,7 @@ export default function MergerAnalysisPage() {
   const [dataset, setDataset] = useState<DatasetSummary | null>(null);
   const [secondary, setSecondary] = useState<DatasetSummary | null>(null);
   const [dealType, setDealType] = useState<string>("merger");
-  const [domains, setDomains] = useState<BusinessDomainDescriptor[]>([]);
+  const { domains, status: domainsStatus, retry: retryDomains } = useDomainCatalog();
   const [selectedDomain, setSelectedDomain] = useState<string>("");
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>("");
   const [primaryOverrides, setPrimaryOverrides] = useState<Record<string, string | null> | undefined>(undefined);
@@ -51,25 +53,31 @@ export default function MergerAnalysisPage() {
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const domainSave = useDomainSave();
 
   useEffect(() => {
     if (!datasetId) return;
     const ctrl = new AbortController();
+    setLoadError(null);
     Promise.all([
       api.getDataset(datasetId, ctrl.signal),
-      api.getDomains(ctrl.signal).catch(() => ({ domains: [] })),
+      loadDomainCatalog().then((list) => ({ domains: list })),
     ])
       .then(([ds, domRes]) => {
         setDataset(ds);
-        setDomains(domRes.domains);
         rememberDataset(ds.id, ds.original_filename);
         const init = resolveInitialDomain(ds);
         setSelectedDomain(init.domain || domRes.domains[0]?.domain_id || "general_business");
         setSelectedSubcategory(init.subcategory);
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        if ((err as Error).name === "AbortError") return;
+        setLoadError(err instanceof ApiError ? err.message : (err as Error).message);
+      });
     return () => ctrl.abort();
-  }, [datasetId]);
+  }, [datasetId, loadAttempt]);
 
   const executeMerger = useCallback(
     async (
@@ -115,7 +123,7 @@ export default function MergerAnalysisPage() {
     setPrimaryOverrides(undefined);
     setSecondaryOverrides(undefined);
     if (datasetId && nextDom) {
-      void api.updateDatasetDomain(datasetId, nextDom, nextSub || undefined).catch(() => undefined);
+      void domainSave.save(datasetId, nextDom, nextSub);
     }
     if (result && secondary) {
       void executeMerger(nextDom, nextSub, undefined, undefined);
@@ -184,15 +192,29 @@ export default function MergerAnalysisPage() {
             : "Combine two standalone datasets into a hypothetical scenario."
         }
         actions={
-          <Link to={`/datasets/${datasetId}/analysis`}>
-            <Button size="sm">Switch mode</Button>
-          </Link>
+          <div className="flex items-center gap-2">
+            {result && (
+              <AskAI
+                datasetId={datasetId}
+                datasetName={dataset?.original_filename}
+                analysisMode="merger_partnership_analysis"
+                businessDomain={selectedDomain || undefined}
+                secondaryDatasetId={secondary?.id ?? result.secondary_entity?.entity_id}
+                secondaryDatasetName={secondary?.original_filename ?? result.secondary_entity?.display_name}
+              />
+            )}
+            <LinkButton to={`/datasets/${datasetId}/analysis`} size="sm">
+              Switch mode
+            </LinkButton>
+          </div>
         }
       />
 
       {!running && (
         <DomainSelectorCard
           domains={domains}
+          domainsStatus={domainsStatus}
+          onRetryDomains={retryDomains}
           selectedDomain={selectedDomain}
           selectedSubcategory={selectedSubcategory}
           onDomainChange={handleDomainChange}
@@ -212,7 +234,7 @@ export default function MergerAnalysisPage() {
         >
           <div className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <YourCompanyCard dataset={dataset} />
+              <YourCompanyCard dataset={dataset} loadError={loadError} onRetry={() => setLoadAttempt((n) => n + 1)} />
               <InlineDatasetInput
                 label="Other Company Dataset"
                 hint="Required"
@@ -248,7 +270,7 @@ export default function MergerAnalysisPage() {
               <Button
                 variant="primary"
                 onClick={() => void executeMerger()}
-                disabled={!secondary}
+                disabled={!secondary || dataset?.status !== "validated"}
                 loading={running}
               >
                 Run merger analysis →
@@ -258,7 +280,15 @@ export default function MergerAnalysisPage() {
         </Card>
       )}
 
-      {error && <ErrorBanner title="Analysis failed" detail={error} />}
+      {domainSave.notice}
+      {error && (
+        <ErrorBanner
+          title="Analysis failed"
+          detail={error}
+          onRetry={running ? undefined : () => void executeMerger()}
+          onDismiss={() => setError(null)}
+        />
+      )}
 
       {running && (
         <>
@@ -280,40 +310,8 @@ export default function MergerAnalysisPage() {
       {result && (
         <>
           <MergerAnalysisView result={result} onReset={() => setResult(null)} />
-          <ChatPanel
-            datasetId={datasetId}
-            datasetName={dataset?.original_filename}
-            analysisMode="merger_partnership_analysis"
-            businessDomain={selectedDomain || undefined}
-            secondaryDatasetId={secondary?.id ?? result.secondary_entity?.entity_id}
-            secondaryDatasetName={secondary?.original_filename ?? result.secondary_entity?.display_name}
-          />
         </>
       )}
-    </div>
-  );
-}
-
-function YourCompanyCard({ dataset }: { dataset: DatasetSummary | null }) {
-  return (
-    <div>
-      <div className="mb-2 flex items-baseline justify-between">
-        <div className="label">Your Company Dataset</div>
-        <div className="text-[11px] text-good font-mono">READY</div>
-      </div>
-      <div className="rounded-xl border border-good/40 bg-good-soft/45 px-4 py-3.5">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-good/20 text-good text-[11px] font-semibold">
-            ✓
-          </span>
-          <div className="text-sm font-semibold text-ink truncate">
-            {dataset?.original_filename ?? "Loading…"}
-          </div>
-        </div>
-        <div className="text-[11px] text-ink-muted mt-1.5">
-          Validated and profiled through Phase 1 + Phase 2.
-        </div>
-      </div>
     </div>
   );
 }

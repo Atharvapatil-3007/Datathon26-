@@ -35,6 +35,11 @@ class RatioFormula:
     alt_numerator: Optional[Callable[[Dict[MetricId, float]], Optional[float]]] = None
     #: Optional fallback denominator (rare).
     alt_denominator: Optional[Callable[[Dict[MetricId, float]], Optional[float]]] = None
+    #: Try ``alt_numerator`` before the plain numerator (used when the
+    #: alternative is the *more precise* formula, e.g. the quick ratio).
+    prefer_alt: bool = False
+    #: Human-readable formula when ``prefer_alt`` succeeds.
+    alt_note: Optional[str] = None
 
 
 def _fallback_gross_profit(vm: Dict[MetricId, float]) -> Optional[float]:
@@ -45,10 +50,15 @@ def _fallback_gross_profit(vm: Dict[MetricId, float]) -> Optional[float]:
 
 
 def _fallback_operating_profit(vm: Dict[MetricId, float]) -> Optional[float]:
+    """Revenue - COGS - operating expenses (COGS only when it is reported).
+
+    Leaving COGS out overstates operating profit for any business with
+    direct costs, so subtract it whenever the dataset has it.
+    """
     r, e = vm.get(MetricId.REVENUE), vm.get(MetricId.OPERATING_EXPENSES)
     if r is None or e is None:
         return None
-    return r - e
+    return r - (vm.get(MetricId.COGS) or 0.0) - e
 
 
 def _bank_operating_income(vm: Dict[MetricId, float]) -> Optional[float]:
@@ -108,6 +118,10 @@ _FORMULAS: List[RatioFormula] = [
             if MetricId.CURRENT_ASSETS in vm and MetricId.INVENTORY in vm
             else None
         ),
+        # Quick ratio excludes inventory; only fall back to current assets
+        # when the business reports no inventory at all.
+        prefer_alt=True,
+        alt_note="(current_assets - inventory) / current_liabilities",
     ),
 
     # ----- Turnover (raw ratio) -----
@@ -183,7 +197,13 @@ def compute_ratios(
 # Formula application
 # ---------------------------------------------------------------------------
 def _apply(formula: RatioFormula, vm: Dict[MetricId, float]) -> Optional[LabeledMetric]:
-    numerator = _resolve(vm, formula.numerator, formula.alt_numerator)
+    numerator = None
+    used_alt = False
+    if formula.prefer_alt and formula.alt_numerator is not None:
+        numerator = formula.alt_numerator(vm)
+        used_alt = numerator is not None
+    if numerator is None:
+        numerator = _resolve(vm, formula.numerator, formula.alt_numerator)
     denominator = _resolve(vm, formula.denominator, formula.alt_denominator)
     if numerator is None or denominator is None:
         return None
@@ -213,7 +233,8 @@ def _apply(formula: RatioFormula, vm: Dict[MetricId, float]) -> Optional[Labeled
         source_columns=[],
         confidence=0.9,
         notes=[
-            f"{formula.numerator.value} / {formula.denominator.value}"
+            (formula.alt_note if used_alt and formula.alt_note
+             else f"{formula.numerator.value} / {formula.denominator.value}")
             + ("  \u00d7 100" if formula.multiplier == 100.0 else ""),
         ],
     )

@@ -39,6 +39,8 @@ from app.analysis.merger_analyzer import run_merger_analysis
 from app.analysis.self_analyzer import run_self_analysis
 from app.analysis.types import AnalysisMode
 from app.api.auth import get_optional_user_id
+from app.api.schemas import AnalysisPayload, InvestmentParams
+from app.analysis.exceptions import AnalysisError
 from app.utils.logging import get_logger
 
 log = get_logger(__name__)
@@ -68,7 +70,7 @@ class SelfAnalysisRequest(BaseModel):
         default=None,
         description="Optional column-mapping overrides {source_column: canonical_field}",
     )
-    investment_params: Optional[Dict[str, Any]] = Field(
+    investment_params: Optional[InvestmentParams] = Field(
         default=None,
         description="Optional proposed investment parameters for NPV/IRR/ROI evaluation",
     )
@@ -248,9 +250,27 @@ async def analyze_self(
         business_domain=payload.business_domain,
         business_subcategory=payload.business_subcategory,
         mapping_overrides=payload.mapping_overrides,
-        investment_params=payload.investment_params,
+        investment_params=payload.investment_params.as_dict() if payload.investment_params else None,
     )
     return result.to_dict()
+
+
+# ----------------------------------------------------------------------------
+# Solutions for weaknesses & risks
+# ----------------------------------------------------------------------------
+class SolutionsRequest(BaseModel):
+    analysis: AnalysisPayload = Field(..., description="AnalysisResult returned by /analysis/self|merger|benchmark")
+
+
+@router_analysis.post(
+    "/solutions",
+    status_code=status.HTTP_200_OK,
+    summary="Explained, simulated and compared solution options for every weakness and risk",
+)
+async def analysis_solutions(payload: SolutionsRequest) -> Dict[str, Any]:
+    from app.analysis.solution_planner import build_solution_plans
+
+    return await run_in_threadpool(build_solution_plans, payload.analysis.as_dict())
 
 
 # ----------------------------------------------------------------------------
@@ -264,6 +284,11 @@ async def get_domains_catalog() -> Dict[str, Any]:
     from app.analysis.domain_registry import list_domains
 
     return {"domains": list_domains()}
+
+
+def _column_samples(df: Any, per_column: int = 5) -> Dict[str, List[Any]]:
+    """First few non-null values of every column (runs in the threadpool)."""
+    return {str(c): df[c].dropna().head(per_column).tolist() for c in df.columns}
 
 
 @router_analysis.post(
@@ -291,9 +316,8 @@ async def detect_domain_endpoint(
                 if isinstance(c, dict) and c.get("name")
             ]
         if df is not None and not df.empty:
-            for c in df.columns:
-                samples[str(c)] = df[c].dropna().head(5).tolist()
-    detection = detect_business_domain(cols, filename=fname, sample_values=samples)
+            samples = await run_in_threadpool(_column_samples, df)
+    detection = await run_in_threadpool(detect_business_domain, cols, filename=fname, sample_values=samples)
     return detection.to_dict()
 
 
@@ -305,7 +329,7 @@ async def analyze_domain_endpoint(
     payload: SelfAnalysisRequest,
     user_id: Optional[str] = Depends(get_optional_user_id),
 ) -> Dict[str, Any]:
-    from app.analysis.dataset_loader import load_dataset_bundle
+    from app.analysis.dataset_loader import data_load_warnings, load_dataset_bundle
     from app.analysis.domain_detector import detect_business_domain
     from app.analysis.domain_registry import normalize_domain_id
     from app.analysis.domains.factory import get_domain_analyzer
@@ -316,7 +340,7 @@ async def analyze_domain_endpoint(
     domain = normalize_domain_id(payload.business_domain) or normalize_domain_id(meta.get("business_domain"))
     if domain is None:
         cols = [c.get("name") for c in (profile.get("column_profiles") or []) if isinstance(c, dict) and c.get("name")]
-        domain = detect_business_domain(cols, filename=row.get("original_filename")).suggested_domain
+        domain = (await run_in_threadpool(detect_business_domain, cols, filename=row.get("original_filename"))).suggested_domain
     sub = payload.business_subcategory or meta.get("business_subcategory")
     overrides = payload.mapping_overrides if payload.mapping_overrides is not None else meta.get("column_mapping")
 
@@ -327,9 +351,11 @@ async def analyze_domain_endpoint(
         df=df,
         subcategory=sub,
         mapping_overrides=overrides,
-        investment_params=payload.investment_params,
+        investment_params=payload.investment_params.as_dict() if payload.investment_params else None,
     )
-    return res.to_dict()
+    out = res.to_dict()
+    out["warnings"] = data_load_warnings(row) + list(out.get("warnings") or [])
+    return out
 
 
 @router_analysis.post(
@@ -352,7 +378,7 @@ async def run_scenario_endpoint(
     domain = normalize_domain_id(payload.business_domain) or normalize_domain_id(meta.get("business_domain"))
     if domain is None:
         cols = [c.get("name") for c in (profile.get("column_profiles") or []) if isinstance(c, dict) and c.get("name")]
-        domain = detect_business_domain(cols, filename=row.get("original_filename")).suggested_domain
+        domain = (await run_in_threadpool(detect_business_domain, cols, filename=row.get("original_filename"))).suggested_domain
 
     domain_res = await run_in_threadpool(
         get_domain_analyzer(domain).analyze,
@@ -367,7 +393,8 @@ async def run_scenario_endpoint(
         "total_expenses": prof.total_expenses if prof else None,
         "investment_base": domain_res.extraction.values.get("equity") or (prof.total_expenses if prof else None),
     }
-    outcome = run_scenario(
+    outcome = await run_in_threadpool(
+        run_scenario,
         domain,
         values=domain_res.extraction.values,
         derived=derived,
@@ -403,7 +430,7 @@ async def evaluate_investment_endpoint(
     domain = normalize_domain_id(payload.business_domain) or normalize_domain_id(meta.get("business_domain"))
     if domain is None:
         cols = [c.get("name") for c in (profile.get("column_profiles") or []) if isinstance(c, dict) and c.get("name")]
-        domain = detect_business_domain(cols, filename=row.get("original_filename")).suggested_domain
+        domain = (await run_in_threadpool(detect_business_domain, cols, filename=row.get("original_filename"))).suggested_domain
 
     domain_res = await run_in_threadpool(
         get_domain_analyzer(domain).analyze,
@@ -420,7 +447,14 @@ async def evaluate_investment_endpoint(
             "cash_flow_schedule": payload.cash_flow_schedule,
         },
     )
-    assert domain_res.investment_evaluation is not None
+    if domain_res.investment_evaluation is None:
+        # Was an `assert` (stripped under `python -O`, and a 500 otherwise).
+        raise AnalysisError(
+            "Investment evaluation isn't available for this dataset's business domain. "
+            "Choose a domain that supports it, or add revenue and cost columns.",
+            code="INVESTMENT_NOT_AVAILABLE",
+            http_status=422,
+        )
     return domain_res.investment_evaluation.to_dict()
 
 

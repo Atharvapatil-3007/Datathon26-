@@ -15,6 +15,10 @@ class IngestionError(Exception):
 
     code: str = "INGESTION_ERROR"
     http_status: int = 400
+    #: 5xx messages are replaced by a generic one before reaching the user
+    #: (they often carry library / database internals). Set True only for
+    #: messages written for end users.
+    expose_message: bool = False
 
     def __init__(
         self,

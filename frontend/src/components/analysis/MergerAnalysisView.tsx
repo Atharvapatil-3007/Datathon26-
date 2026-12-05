@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import {
   Bar,
@@ -27,9 +27,19 @@ import {
   formatMetricValue,
   ConfidenceFooter,
   HealthCard,
-  InsightsCard,
 } from "./_shared";
 import { MergerDomainSection } from "./MergerDomainSection";
+import { AnalystBriefing, prefetchBriefing } from "./AnalystBriefing";
+import { IssueSolutionsList } from "./solutions/IssueSolutionsList";
+import {
+  AnalysisSections,
+  AtAGlance,
+  FindingsList,
+  SuggestionList,
+  SummaryBlock,
+  countHigh,
+  type AnalysisSection,
+} from "./AnalysisSections";
 import type {
   AnalysisResult,
   LabeledMetric,
@@ -64,6 +74,9 @@ export function MergerAnalysisView({
   result: AnalysisResult;
   onReset: () => void;
 }) {
+  // Start the AI briefing right away, whichever section the reader opens first.
+  useEffect(() => prefetchBriefing(result), [result]);
+
   const primary = useMemo(
     () => new Map((result.primary_entity?.metrics ?? []).map((m) => [m.metric_id, m])),
     [result.primary_entity],
@@ -231,43 +244,21 @@ export function MergerAnalysisView({
     rateMode === "ratio" && ratioChartData.length > 0 ? ratioChartData : percentChartData;
   const isRatioMode = rateMode === "ratio" && ratioChartData.length > 0;
 
-  return (
-    <div className="space-y-6">
-      <Card
-        eyebrow="Executive summary"
-        title="Combination narrative"
-        action={
-          <div className="flex items-center gap-2">
-            {mergerDomain && (
-              <span className="chip text-[11px] font-medium text-brand border-brand-muted/60 bg-brand-soft">
-                Domain: {mergerDomain.domain_display_name}
-              </span>
-            )}
-            <Button onClick={onReset} size="sm">
-              Change inputs
-            </Button>
-          </div>
-        }
-      >
-        <p className="text-sm text-ink-muted leading-relaxed text-pretty">
-          {result.summary_text || "Summary unavailable."}
-        </p>
-        {result.warnings.length > 0 && (
-          <ul className="mt-3 space-y-1 text-xs text-warn">
-            {result.warnings.slice(0, 4).map((w) => (
-              <li key={w}>· {w}</li>
-            ))}
-          </ul>
-        )}
-      </Card>
+  const summaryAction = (
+    <div className="flex items-center gap-2">
+      {mergerDomain && (
+        <span className="chip text-[11px] font-medium text-brand border-brand-muted/60 bg-brand-soft">
+          Domain: {mergerDomain.domain_display_name}
+        </span>
+      )}
+      <Button onClick={onReset} size="sm">
+        Change inputs
+      </Button>
+    </div>
+  );
 
-      <CombinationHero
-        primaryName={primaryName}
-        secondaryName={secondaryName}
-        attractiveness={attractiveness}
-        combinedLabel={result.combined_scenario?.label}
-      />
-
+  const financialsBlock = (
+    <>
       {(currencyChartData.length > 0 || percentChartData.length > 0 || ratioChartData.length > 0) && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {currencyChartData.length > 0 && (
@@ -467,7 +458,18 @@ export function MergerAnalysisView({
         </Card>
       )}
 
-      {result.combined_scenario && (
+      {currencyChartData.length === 0 &&
+        percentChartData.length === 0 &&
+        ratioChartData.length === 0 &&
+        contributionData.length === 0 && (
+          <p className="rounded-xl border border-dashed border-line-strong px-6 py-10 text-center text-sm text-ink-muted">
+            Not enough comparable figures across both entities to chart.
+          </p>
+        )}
+    </>
+  );
+
+  const scenarioBlock = result.combined_scenario && (
         <Card
           eyebrow="Scenario table"
           title={result.combined_scenario.label}
@@ -523,43 +525,120 @@ export function MergerAnalysisView({
             </div>
           )}
         </Card>
-      )}
+      );
 
-      {result.financial_health && (
-        <HealthCard
-          health={result.financial_health}
-          title="Combined financial health"
-          subtitle="Scored against the self-analysis rubric applied to the combined scenario."
-        />
-      )}
+  const findingsCount = result.insights.filter((i) => i.kind === "observation" || i.kind === "analysis").length;
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <SynergiesCard synergies={result.synergies} />
-        <RisksCard risks={result.risks} />
-      </div>
+  const sections: AnalysisSection[] = [
+    {
+      id: "briefing",
+      group: "Summary",
+      label: "AI analyst",
+      description: "A plain-language briefing from AI agents that studied your data like a human analyst — what's happening, why, and what to do.",
+      tone: "brand",
+      render: () => <AnalystBriefing result={result} />,
+    },
+    {
+      id: "overview",
+      group: "Summary",
+      label: "Overview",
+      description: "Who is being combined, how attractive the deal looks, and the pro-forma combined figures.",
+      tone: "brand",
+      render: (go) => (
+        <>
+          <SummaryBlock text={result.summary_text} warnings={result.warnings} action={summaryAction} />
+          <CombinationHero
+            primaryName={primaryName}
+            secondaryName={secondaryName}
+            attractiveness={attractiveness}
+            combinedLabel={result.combined_scenario?.label}
+          />
+          <AtAGlance
+            go={go}
+            items={[
+              { id: "synergies", label: "Synergies", count: result.synergies.length, tone: "good", hint: "Value the deal could create" },
+              { id: "risks", label: "Risks", count: result.risks.length, tone: "bad", hint: `${countHigh(result.risks)} high severity` },
+              { id: "findings", label: "Key findings", count: findingsCount, tone: "neutral", hint: "Observations & analysis" },
+              { id: "suggestions", label: "Suggestions", count: result.recommendations.length, tone: "brand", hint: `${countHigh(result.recommendations)} to do first` },
+            ]}
+          />
+          {scenarioBlock}
+          {result.financial_health && (
+            <HealthCard
+              health={result.financial_health}
+              title="Combined financial health"
+              subtitle="Scored against the self-analysis rubric applied to the combined scenario."
+            />
+          )}
+          {result.confidence && (
+            <ConfidenceFooter
+              overall={result.confidence.overall}
+              coverage={result.confidence.metric_coverage}
+              notes={result.confidence.notes}
+            />
+          )}
+        </>
+      ),
+    },
+    {
+      id: "financials",
+      group: "Numbers",
+      label: "Financials",
+      description: "Primary vs partner vs combined: scale, efficiency and each side's contribution.",
+      tone: "info",
+      render: () => financialsBlock,
+    },
+    {
+      id: "synergies",
+      group: "Assessment",
+      label: "Synergies",
+      description: "Revenue, cost and other synergies supported by the financial metrics.",
+      count: result.synergies.length,
+      tone: "good",
+      render: () => <SynergiesCard synergies={result.synergies} />,
+    },
+    {
+      id: "risks",
+      group: "Assessment",
+      label: "Risks",
+      description: "Integration and financial risks of the combination, grouped by severity.",
+      count: result.risks.length,
+      tone: "bad",
+      render: () => <IssueSolutionsList result={result} source="risk" empty="No material risks were flagged for this combination." />,
+    },
+    {
+      id: "findings",
+      group: "Action",
+      label: "Key findings",
+      description: "What the combined data shows, and what it implies.",
+      count: findingsCount,
+      tone: "neutral",
+      render: () => <FindingsList insights={result.insights} empty="The insight engine had nothing material to flag." />,
+    },
+    {
+      id: "suggestions",
+      group: "Action",
+      label: "Suggestions",
+      description: "Recommended next steps for the deal, ordered by priority.",
+      count: result.recommendations.length,
+      tone: "brand",
+      render: () => <SuggestionList items={result.recommendations} empty="No recommendations were generated for this combination." />,
+    },
+    {
+      id: "industry",
+      group: "Action",
+      label: "Industry view",
+      description: "Industry-specific merger metrics for the detected business domain.",
+      tone: "brand",
+      hidden: !mergerDomain,
+      render: () =>
+        mergerDomain && (
+          <MergerDomainSection domainData={mergerDomain} primaryName={primaryName} secondaryName={secondaryName} />
+        ),
+    },
+  ];
 
-      <InsightsCard
-        insights={result.insights}
-        recommendations={result.recommendations}
-      />
-
-      {mergerDomain && (
-        <MergerDomainSection
-          domainData={mergerDomain}
-          primaryName={primaryName}
-          secondaryName={secondaryName}
-        />
-      )}
-
-      {result.confidence && (
-        <ConfidenceFooter
-          overall={result.confidence.overall}
-          coverage={result.confidence.metric_coverage}
-          notes={result.confidence.notes}
-        />
-      )}
-    </div>
-  );
+  return <AnalysisSections sections={sections} />;
 }
 
 function CombinationHero({
@@ -667,32 +746,6 @@ function SynergyList({ title, items }: { title: string; items: SynergyItem[] }) 
         ))}
       </div>
     </div>
-  );
-}
-
-function RisksCard({ risks }: { risks: AnalysisResult["risks"] }) {
-  return (
-    <Card
-      eyebrow="Downside exposure"
-      title="Combination risks"
-      subtitle="Data-supported risk signals and structural integration considerations."
-    >
-      {risks.length === 0 ? (
-        <p className="text-sm text-ink-muted">No material risks flagged.</p>
-      ) : (
-        <div className="space-y-2.5">
-          {risks.map((r) => (
-            <InsightCard
-              key={r.title}
-              kind="risk"
-              title={r.title}
-              body={r.description}
-              priority={r.severity}
-            />
-          ))}
-        </div>
-      )}
-    </Card>
   );
 }
 

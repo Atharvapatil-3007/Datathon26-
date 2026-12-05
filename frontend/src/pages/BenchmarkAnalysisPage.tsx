@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { YourCompanyCard } from "@/components/analysis/YourCompanyCard";
+import { useDomainSave } from "@/components/analysis/useDomainSave";
+import { useParams } from "react-router-dom";
 import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { Button } from "@/components/ui/Button";
+import { Button, LinkButton } from "@/components/ui/Button";
 import { InlineDatasetInput } from "@/components/InlineDatasetInput";
 import { ErrorBanner, ProgressLoader } from "@/components/ui/States";
 import { DomainSelectorCard, type MappingTarget } from "@/components/analysis/DomainSelectorCard";
 import { BenchmarkAnalysisView } from "@/components/analysis/BenchmarkAnalysisView";
-import { ChatPanel } from "@/components/chat/ChatPanel";
+import { AskAI } from "@/components/chat/AskAI";
 import { api, ApiError } from "@/lib/api";
+import { loadDomainCatalog, useDomainCatalog } from "@/lib/domainCatalog";
 import { rememberAnalysis, rememberDataset } from "@/lib/assistantContext";
 import { resolveInitialDomain, setStoredDomainSelection } from "@/lib/domainSelection";
 import type {
   AnalysisResult,
   BenchmarkDomainAnalysisPayload,
-  BusinessDomainDescriptor,
   DatasetSummary,
 } from "@/lib/types";
 
@@ -24,7 +26,10 @@ export default function BenchmarkAnalysisPage() {
   const [competitor, setCompetitor] = useState<DatasetSummary | null>(null);
   const [extraCompetitor, setExtraCompetitor] = useState<DatasetSummary | null>(null);
   const [market, setMarket] = useState<DatasetSummary | null>(null);
-  const [domains, setDomains] = useState<BusinessDomainDescriptor[]>([]);
+  // Audit Medium: one dataset must not fill two slots (or be compared with itself).
+  const slotIds = [datasetId, competitor?.id, extraCompetitor?.id, market?.id].filter(Boolean);
+  const duplicateSlot = new Set(slotIds).size !== slotIds.length;
+  const { domains, status: domainsStatus, retry: retryDomains } = useDomainCatalog();
   const [selectedDomain, setSelectedDomain] = useState<string>("");
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>("");
   const [primaryOverrides, setPrimaryOverrides] = useState<Record<string, string | null> | undefined>(undefined);
@@ -32,25 +37,31 @@ export default function BenchmarkAnalysisPage() {
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const domainSave = useDomainSave();
 
   useEffect(() => {
     if (!datasetId) return;
     const ctrl = new AbortController();
+    setLoadError(null);
     Promise.all([
       api.getDataset(datasetId, ctrl.signal),
-      api.getDomains(ctrl.signal).catch(() => ({ domains: [] })),
+      loadDomainCatalog().then((list) => ({ domains: list })),
     ])
       .then(([ds, domRes]) => {
         setDataset(ds);
-        setDomains(domRes.domains);
         rememberDataset(ds.id, ds.original_filename);
         const init = resolveInitialDomain(ds);
         setSelectedDomain(init.domain || domRes.domains[0]?.domain_id || "general_business");
         setSelectedSubcategory(init.subcategory);
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        if ((err as Error).name === "AbortError") return;
+        setLoadError(err instanceof ApiError ? err.message : (err as Error).message);
+      });
     return () => ctrl.abort();
-  }, [datasetId]);
+  }, [datasetId, loadAttempt]);
 
   const executeBenchmark = useCallback(
     async (
@@ -97,7 +108,7 @@ export default function BenchmarkAnalysisPage() {
     setPrimaryOverrides(undefined);
     setCompetitorOverrides(undefined);
     if (datasetId && nextDom) {
-      void api.updateDatasetDomain(datasetId, nextDom, nextSub || undefined).catch(() => undefined);
+      void domainSave.save(datasetId, nextDom, nextSub);
     }
     if (result && competitor) {
       void executeBenchmark(nextDom, nextSub, undefined, undefined);
@@ -166,15 +177,31 @@ export default function BenchmarkAnalysisPage() {
             : "Compare your company against a competitor and market benchmark."
         }
         actions={
-          <Link to={`/datasets/${datasetId}/analysis`}>
-            <Button size="sm">Switch mode</Button>
-          </Link>
+          <div className="flex items-center gap-2">
+            {result && (
+              <AskAI
+                datasetId={datasetId}
+                datasetName={dataset?.original_filename}
+                analysisMode="competitor_market_benchmark"
+                businessDomain={selectedDomain || undefined}
+                secondaryDatasetId={competitor?.id ?? result.secondary_entity?.entity_id}
+                secondaryDatasetName={competitor?.original_filename ?? result.secondary_entity?.display_name}
+                marketDatasetId={market?.id ?? result.market_entity?.entity_id}
+                marketDatasetName={market?.original_filename ?? result.market_entity?.display_name}
+              />
+            )}
+            <LinkButton to={`/datasets/${datasetId}/analysis`} size="sm">
+              Switch mode
+            </LinkButton>
+          </div>
         }
       />
 
       {!running && (
         <DomainSelectorCard
           domains={domains}
+          domainsStatus={domainsStatus}
+          onRetryDomains={retryDomains}
           selectedDomain={selectedDomain}
           selectedSubcategory={selectedSubcategory}
           onDomainChange={handleDomainChange}
@@ -193,11 +220,12 @@ export default function BenchmarkAnalysisPage() {
           subtitle="A competitor dataset is required. Add an optional second competitor or a market/industry benchmark dataset."
         >
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <YourCompanyCard dataset={dataset} />
+            <YourCompanyCard dataset={dataset} loadError={loadError} onRetry={() => setLoadAttempt((n) => n + 1)} />
             <InlineDatasetInput
               label="Competitor Dataset"
               hint="Required"
               excludeId={datasetId}
+              excludeIds={[extraCompetitor?.id, market?.id]}
               selected={competitor}
               onSelect={setCompetitor}
             />
@@ -205,6 +233,7 @@ export default function BenchmarkAnalysisPage() {
               label="Additional Competitor Dataset"
               hint="Optional (multi-peer avg)"
               excludeId={datasetId}
+              excludeIds={[competitor?.id, market?.id]}
               selected={extraCompetitor}
               onSelect={setExtraCompetitor}
               optional
@@ -213,16 +242,22 @@ export default function BenchmarkAnalysisPage() {
               label="Market / Industry Benchmark"
               hint="Optional"
               excludeId={datasetId}
+              excludeIds={[competitor?.id, extraCompetitor?.id]}
               selected={market}
               onSelect={setMarket}
               optional
             />
           </div>
           <div className="mt-6 pt-4 border-t border-line flex items-center justify-end gap-2">
+            {duplicateSlot && (
+              <span role="alert" className="mr-auto text-xs text-bad">
+                Each slot needs a different dataset. Change the duplicate before running.
+              </span>
+            )}
             <Button
               variant="primary"
               onClick={() => void executeBenchmark()}
-              disabled={!competitor}
+              disabled={!competitor || dataset?.status !== "validated" || duplicateSlot}
               loading={running}
             >
               Run benchmark analysis →
@@ -231,7 +266,15 @@ export default function BenchmarkAnalysisPage() {
         </Card>
       )}
 
-      {error && <ErrorBanner title="Analysis failed" detail={error} />}
+      {domainSave.notice}
+      {error && (
+        <ErrorBanner
+          title="Analysis failed"
+          detail={error}
+          onRetry={running ? undefined : () => void executeBenchmark()}
+          onDismiss={() => setError(null)}
+        />
+      )}
 
       {running && (
         <Card>
@@ -247,42 +290,8 @@ export default function BenchmarkAnalysisPage() {
       {result && (
         <>
           <BenchmarkAnalysisView result={result} onReset={() => setResult(null)} />
-          <ChatPanel
-            datasetId={datasetId}
-            datasetName={dataset?.original_filename}
-            analysisMode="competitor_market_benchmark"
-            businessDomain={selectedDomain || undefined}
-            secondaryDatasetId={competitor?.id ?? result.secondary_entity?.entity_id}
-            secondaryDatasetName={competitor?.original_filename ?? result.secondary_entity?.display_name}
-            marketDatasetId={market?.id ?? result.market_entity?.entity_id}
-            marketDatasetName={market?.original_filename ?? result.market_entity?.display_name}
-          />
         </>
       )}
-    </div>
-  );
-}
-
-function YourCompanyCard({ dataset }: { dataset: DatasetSummary | null }) {
-  return (
-    <div>
-      <div className="mb-2 flex items-baseline justify-between">
-        <div className="label">Your Company Dataset</div>
-        <div className="text-[11px] text-good font-mono">READY</div>
-      </div>
-      <div className="rounded-xl border border-good/40 bg-good-soft/45 px-4 py-3.5">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-good/20 text-good text-[11px] font-semibold">
-            ✓
-          </span>
-          <div className="text-sm font-semibold text-ink truncate">
-            {dataset?.original_filename ?? "Loading…"}
-          </div>
-        </div>
-        <div className="text-[11px] text-ink-muted mt-1.5">
-          Validated and profiled through Phase 1 + Phase 2.
-        </div>
-      </div>
     </div>
   );
 }

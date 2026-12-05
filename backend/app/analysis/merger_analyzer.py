@@ -40,6 +40,8 @@ from app.analysis.metric_extractor import ExtractionResult, extract_metrics
 from app.analysis.metric_registry import get_definition
 from app.analysis.ratio_engine import compute_ratios
 from app.analysis.forecasting_engine import build_entity_forecasts
+from app.analysis.dataset_loader import data_load_warnings
+from app.analysis.sanity_checks import balance_sheet_checks
 from app.analysis.types import (
     AnalysisMode,
     AnalysisResult,
@@ -194,6 +196,9 @@ def run_merger_analysis(
 
     # --- Compatibility check -------------------------------------------------
     warnings = _check_compatibility(a_extract, b_extract, a_row, b_row, deal_type)
+    warnings += balance_sheet_checks(a_extract.value_map, a_name)
+    warnings += balance_sheet_checks(b_extract.value_map, b_name)
+    warnings = data_load_warnings(a_row, a_name) + data_load_warnings(b_row, b_name) + warnings
     warnings = list(dict.fromkeys(warnings + domain_mismatch_warnings))
 
     # --- Build combined scenario --------------------------------------------

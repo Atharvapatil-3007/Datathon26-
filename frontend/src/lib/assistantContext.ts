@@ -27,33 +27,6 @@ export interface DomainPreference {
 /* -------------------------------------------------------------------------
  * Centralized Business Domain preference tracking across all 3 analysis modes
  * ------------------------------------------------------------------------- */
-export function rememberDomainPreference(
-  domain: string,
-  subcategory = "",
-  datasetId?: string | null,
-) {
-  try {
-    if (domain) {
-      window.localStorage.setItem(K_ACTIVE_DOMAIN, domain);
-      window.localStorage.setItem(K_ACTIVE_SUBCATEGORY, subcategory || "");
-    } else {
-      window.localStorage.removeItem(K_ACTIVE_DOMAIN);
-      window.localStorage.removeItem(K_ACTIVE_SUBCATEGORY);
-    }
-    if (datasetId) {
-      const raw = window.localStorage.getItem(K_DOMAIN_BY_DATASET);
-      const map: Record<string, DomainPreference> = raw ? JSON.parse(raw) : {};
-      if (domain) {
-        map[datasetId] = { domain, subcategory: subcategory || "" };
-      } else {
-        delete map[datasetId];
-      }
-      window.localStorage.setItem(K_DOMAIN_BY_DATASET, JSON.stringify(map));
-    }
-  } catch {
-    // localStorage may be unavailable — ignore.
-  }
-}
 
 export function getRememberedDomain(datasetId?: string | null): DomainPreference | null {
   try {
@@ -73,24 +46,74 @@ export function getRememberedDomain(datasetId?: string | null): DomainPreference
   }
 }
 
-export function clearCachedAnalysisResult() {
-  try {
-    window.localStorage.removeItem(K_ANALYSIS_RESULT);
-  } catch {
-    /* ignore */
-  }
-}
-
 /* -------------------------------------------------------------------------
  * Dataset tracking
  * ------------------------------------------------------------------------- */
+const ACTIVE_DATASET_EVENT = "finsight:active-dataset";
+
+function notifyActiveDataset() {
+  window.dispatchEvent(new Event(ACTIVE_DATASET_EVENT));
+}
+
+/** Re-render subscribers (the sidebar) when the active dataset changes, in this tab or another. */
+export function subscribeActiveDataset(listener: () => void): () => void {
+  window.addEventListener(ACTIVE_DATASET_EVENT, listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    window.removeEventListener(ACTIVE_DATASET_EVENT, listener);
+    window.removeEventListener("storage", listener);
+  };
+}
+
 export function rememberDataset(id: string, displayName?: string) {
   try {
-    window.localStorage.setItem(K_DATASET_ID, id);
-    if (displayName) window.localStorage.setItem(K_DATASET_NAME, displayName);
+    const ls = window.localStorage;
+    if (ls.getItem(K_DATASET_ID) === id && (!displayName || ls.getItem(K_DATASET_NAME) === displayName)) return;
+    ls.setItem(K_DATASET_ID, id);
+    if (displayName) ls.setItem(K_DATASET_NAME, displayName);
   } catch {
     // localStorage may be unavailable in private mode — silently ignore.
+    return;
   }
+  notifyActiveDataset();
+}
+
+/**
+ * Drop every local reference to a dataset that was deleted (or no longer
+ * exists on the server), so the sidebar, the assistant and the chat stop
+ * pointing at it (audit Medium: "sidebar links break after delete").
+ */
+export function forgetDataset(id: string) {
+  if (!id) return;
+  try {
+    const ls = window.localStorage;
+    if (ls.getItem(K_DATASET_ID) === id) {
+      ls.removeItem(K_DATASET_ID);
+      ls.removeItem(K_DATASET_NAME);
+    }
+    const result = ls.getItem(K_ANALYSIS_RESULT);
+    if (result && result.includes(`"${id}"`)) {
+      ls.removeItem(K_ANALYSIS_RESULT);
+      ls.removeItem(K_ANALYSIS_MODE);
+    }
+    const rawMap = ls.getItem(K_DOMAIN_BY_DATASET);
+    if (rawMap) {
+      const map = JSON.parse(rawMap) as Record<string, DomainPreference>;
+      if (id in map) {
+        delete map[id];
+        ls.setItem(K_DOMAIN_BY_DATASET, JSON.stringify(map));
+      }
+    }
+    const chatKeys: string[] = [];
+    for (let i = 0; i < ls.length; i++) {
+      const k = ls.key(i);
+      if (k && k.startsWith("chat.session.") && k.split(".").includes(id)) chatKeys.push(k);
+    }
+    chatKeys.forEach((k) => ls.removeItem(k));
+  } catch {
+    /* storage unavailable or corrupt — nothing to forget */
+  }
+  notifyActiveDataset();
 }
 
 export function getLastDatasetId(): string | null {
@@ -137,16 +160,5 @@ export function getLastAnalysisResult(): AnalysisResult | null {
     return JSON.parse(raw) as AnalysisResult;
   } catch {
     return null;
-  }
-}
-
-export function clearAssistantContext() {
-  try {
-    window.localStorage.removeItem(K_DATASET_ID);
-    window.localStorage.removeItem(K_DATASET_NAME);
-    window.localStorage.removeItem(K_ANALYSIS_MODE);
-    window.localStorage.removeItem(K_ANALYSIS_RESULT);
-  } catch {
-    /* ignore */
   }
 }

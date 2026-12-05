@@ -77,10 +77,15 @@ def _build_registry() -> Dict[MetricId, MetricDefinition]:
             patterns=_pat(
                 "revenue", "revenues", "total revenue", "gross revenue", "net revenue",
                 "sales", "gross sales", "net sales", "total sales", "annual sales",
-                "turnover", "top line", "total income", "gross income", "operating income",
+                "turnover", "top line", "total income",
             ),
             exclude=_pat(
                 "revenue growth", "sales growth", "cost of sales", "sales tax",
+                # Profit lines, not revenue.
+                "operating income", "gross income", "net income",
+                # Per-unit averages, not total revenue.
+                "per customer", "per user", "per unit", "per employee", "per head",
+                "per capita", "per room", "per sqft", "per order", "arpu", "average revenue",
             ),
             category="income_statement",
         ),
@@ -252,7 +257,12 @@ def _build_registry() -> Dict[MetricId, MetricDefinition]:
                 "customers", "customer count", "number of customers",
                 "total customers", "active customers",
             ),
-            exclude=_pat("customer id"),
+            # Flows (gained / lost in a period) and per-customer ratios are
+            # not the size of the customer base.
+            exclude=_pat(
+                "customer id", "new", "lost", "churn", "churned", "acquired",
+                "acquisition", "per customer", "per customers",
+            ),
             category="business",
         ),
         m.TRANSACTIONS: MetricDefinition(

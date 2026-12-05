@@ -18,10 +18,11 @@ import tempfile
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from app.analysis.periods import derive_period_column
 from app.database.supabase import SupabaseService, get_supabase_service
 from app.ingestion.dataset import DatasetObject, SourceType, FileFormat
 from app.ingestion.detector import detect_format
@@ -46,6 +47,12 @@ def clear_dataset_cache() -> None:
         _dataframe_cache.clear()
 
 
+def evict_dataset(dataset_id: str) -> None:
+    """Remove one dataset's DataFrame from the cache (e.g. after delete)."""
+    with _cache_lock:
+        _dataframe_cache.pop(dataset_id, None)
+
+
 def _cache_get(dataset_id: str) -> Optional[pd.DataFrame]:
     with _cache_lock:
         df = _dataframe_cache.get(dataset_id)
@@ -60,6 +67,23 @@ def _cache_put(dataset_id: str, df: pd.DataFrame) -> None:
         _dataframe_cache.move_to_end(dataset_id)
         while len(_dataframe_cache) > _CACHE_MAX_ENTRIES:
             _dataframe_cache.popitem(last=False)  # evict LRU
+
+
+#: Row key set when the stored file couldn't be read back (M5).
+DATA_LOAD_WARNING_KEY = "data_load_warning"
+_DATA_LOAD_WARNING = (
+    "The original data file couldn't be read back, so this result uses only the "
+    "saved column summary. Trends, period totals and per-row checks are missing. "
+    "Re-upload the file to get the full analysis."
+)
+
+
+def data_load_warnings(row: Optional[Dict[str, Any]], label: Optional[str] = None) -> List[str]:
+    """The data-load warning for ``row`` (prefixed with ``label``), if any."""
+    msg = (row or {}).get(DATA_LOAD_WARNING_KEY)
+    if not msg:
+        return []
+    return [f"{label}: {msg}" if label else str(msg)]
 
 
 def load_dataset_bundle(
@@ -90,7 +114,7 @@ def load_dataset_bundle(
     cached = _cache_get(dataset_id)
     if cached is not None:
         log.debug("dataframe_cache_hit", dataset_id=dataset_id)
-        return row, cached
+        return _with_period(row, cached)
 
     storage_path = row.get("storage_path")
     if not storage_path:
@@ -104,9 +128,27 @@ def load_dataset_bundle(
         original_filename=row.get("original_filename") or "",
         dataset_id=dataset_id,
     )
-    if df is not None:
-        _cache_put(dataset_id, df)
+    if df is None:
+        # Used to be silent: analyzers quietly fell back to the profile only.
+        return {**row, DATA_LOAD_WARNING_KEY: _DATA_LOAD_WARNING}, None
+    row, df = _with_period(row, df)
+    _cache_put(dataset_id, df)
     return row, df
+
+
+def _with_period(row: Dict[str, Any], df: pd.DataFrame) -> Tuple[Dict[str, Any], pd.DataFrame]:
+    """Give year / month style datasets a real period column (see periods.py).
+
+    Never mutates the stored row: returns a shallow copy with a new profile.
+    """
+    try:
+        new_df, new_profile = derive_period_column(df, row.get("profile"))
+    except Exception as exc:  # noqa: BLE001 - a period is a bonus, never a failure
+        log.warning("derive_period_failed", error=type(exc).__name__)
+        return row, df
+    if new_profile is row.get("profile"):
+        return row, new_df
+    return {**row, "profile": new_profile}, new_df
 
 
 def _stream_and_parse(
@@ -138,7 +180,7 @@ def _stream_and_parse(
             "dataframe_download_or_parse_failed",
             dataset_id=dataset_id,
             filename=original_filename,
-            error=str(exc),
+            error=type(exc).__name__,
         )
         return None
     finally:

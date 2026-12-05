@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Dict, List, Optional
 
 import pandas as pd
+from app.analysis.periods import safe_to_datetime
 
 
 SCENARIO_ADJUSTMENTS = {
@@ -42,7 +43,7 @@ def build_metric_forecast(
         return unavailable
 
     working = df[[date_column, column]].copy()
-    working[date_column] = pd.to_datetime(working[date_column], errors="coerce")
+    working[date_column] = safe_to_datetime(working[date_column], date_column, working)
     working[column] = pd.to_numeric(working[column], errors="coerce")
     working = working.dropna(subset=[date_column, column]).sort_values(date_column)
     if len(working) < 3:

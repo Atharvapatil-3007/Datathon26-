@@ -1,4 +1,5 @@
 import { ButtonHTMLAttributes, forwardRef } from "react";
+import { Link, type LinkProps } from "react-router-dom";
 import clsx from "clsx";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
@@ -30,6 +31,21 @@ const SIZE: Record<Size, string> = {
   md: "text-sm px-3.5 py-2",
   lg: "text-sm px-4 py-2.5",
 };
+
+/**
+ * A navigation link styled as a button. Use instead of wrapping <Button> in
+ * <Link>: a button inside a link is invalid HTML and is announced (and
+ * focused) twice by assistive tech.
+ */
+export function LinkButton({
+  variant = "secondary",
+  size = "md",
+  block,
+  className,
+  ...rest
+}: LinkProps & { variant?: Variant; size?: Size; block?: boolean }) {
+  return <Link className={clsx(BASE, VARIANT[variant], SIZE[size], block && "w-full", className)} {...rest} />;
+}
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = "secondary", size = "md", loading, block, className, children, disabled, ...rest },

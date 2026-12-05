@@ -14,6 +14,7 @@ import {
 import { SectionProps, SectionShell, Kpi, CHART_TOOLTIP_STYLE } from "./_shared";
 import { AXIS_TICK, AXIS_TICK_TEXT, CHART_COLORS } from "@/components/charts/chartTheme";
 import { fmtDecimal, fmtInt } from "@/lib/format";
+import { FOCUS_RING } from "@/lib/a11y";
 import type { CorrelationPair } from "@/lib/types";
 
 export function CorrelationsSection({ profile }: SectionProps) {
@@ -313,19 +314,24 @@ function Heatmap({
         <tbody>
           {columns.map((rowName, i) => (
             <tr key={rowName}>
-              <th
-                onClick={() => onSelectColumn(rowName)}
-                className={clsx(
-                  "pr-2 py-1 text-[10px] font-medium text-right whitespace-nowrap max-w-[120px] truncate transition-colors cursor-pointer",
-                  selectedColumn === rowName
-                    ? "text-brand"
-                    : hovered?.row === rowName
-                      ? "text-ink"
-                      : "text-ink-muted hover:text-ink",
-                )}
-                title={`Click to isolate correlations for ${rowName}`}
-              >
-                {rowName}
+              <th scope="row" className="pr-2 py-1 text-right max-w-[120px]">
+                <button
+                  type="button"
+                  onClick={() => onSelectColumn(rowName)}
+                  aria-pressed={selectedColumn === rowName}
+                  className={clsx(
+                    "max-w-full truncate rounded text-[10px] font-medium whitespace-nowrap transition-colors",
+                    FOCUS_RING,
+                    selectedColumn === rowName
+                      ? "text-brand"
+                      : hovered?.row === rowName
+                        ? "text-ink"
+                        : "text-ink-muted hover:text-ink",
+                  )}
+                  title={`Isolate correlations for ${rowName}`}
+                >
+                  {rowName}
+                </button>
               </th>
               {columns.map((colName, j) => {
                 const rawVal = matrix?.[i]?.[j];

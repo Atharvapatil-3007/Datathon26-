@@ -12,6 +12,7 @@ import {
 import { SectionProps, SectionShell, Kpi, Bar as RatioBar, CHART_TOOLTIP_STYLE } from "./_shared";
 import { CHART_COLORS, SERIES_PALETTE } from "@/components/charts/chartTheme";
 import { CardinalityBadge, ColumnClassBadge } from "@/components/ui/Badges";
+import { FOCUS_RING, onActivateKey } from "@/lib/a11y";
 import { fmtDecimal, fmtInt, fmtPercent } from "@/lib/format";
 import type {
   ColumnClass,
@@ -170,6 +171,8 @@ export function ColumnProfileTable({ profile }: SectionProps) {
         >
           <div className="px-5 py-3 flex flex-wrap items-center gap-3 justify-between border-b border-line bg-bg-soft/40">
             <input
+              type="search"
+              aria-label="Search columns"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search column name or dtype…"
@@ -297,8 +300,13 @@ function Row({
   return (
     <tr
       onClick={onSelect}
+      onKeyDown={onActivateKey(onSelect)}
+      tabIndex={0}
+      aria-selected={selected}
+      aria-label={`Show details for column ${c.name}`}
       className={clsx(
         "cursor-pointer text-ink-muted transition-colors",
+        FOCUS_RING,
         selected ? "bg-brand-soft/45" : "hover:bg-bg-soft/60",
       )}
     >

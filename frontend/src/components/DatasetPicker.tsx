@@ -7,12 +7,15 @@ import { LoadingState, ErrorBanner, EmptyState } from "@/components/ui/States";
 
 export function DatasetPicker({
   excludeId,
+  excludeIds,
   selectedId,
   onSelect,
   label,
   hint,
 }: {
   excludeId?: string;
+  /** Datasets already used elsewhere on the page (e.g. other benchmark slots). */
+  excludeIds?: Array<string | null | undefined>;
   selectedId?: string | null;
   onSelect: (row: DatasetSummary) => void;
   label: string;
@@ -20,20 +23,29 @@ export function DatasetPicker({
 }) {
   const [rows, setRows] = useState<DatasetSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const retryLoad = () => {
+    setError(null);
+    setLoadAttempt((n) => n + 1);
+  };
+
+  // A stable string key so a new array on every render doesn't refetch.
+  const excludedKey = [excludeId, ...(excludeIds ?? [])].filter(Boolean).sort().join("|");
 
   useEffect(() => {
     const ctrl = new AbortController();
+    const excluded = new Set(excludedKey.split("|").filter(Boolean));
     (async () => {
       try {
         const data = await api.listDatasets(50, 0, ctrl.signal);
-        setRows(data.filter((r) => r.id !== excludeId && r.status === "validated"));
+        setRows(data.filter((r) => !excluded.has(r.id) && r.status === "validated"));
       } catch (err) {
         if ((err as Error).name === "AbortError") return;
         setError(err instanceof ApiError ? err.message : (err as Error).message);
       }
     })();
     return () => ctrl.abort();
-  }, [excludeId]);
+  }, [excludedKey, loadAttempt]);
 
   return (
     <div>
@@ -43,7 +55,7 @@ export function DatasetPicker({
           {hint && <div className="text-[11px] text-ink-faint">{hint}</div>}
         </div>
       )}
-      {error && <ErrorBanner title="Couldn't list datasets" detail={error} />}
+      {error && <ErrorBanner title="Couldn't list datasets" detail={error} onRetry={retryLoad} />}
       {rows === null && !error && <LoadingState message="Loading datasets…" />}
       {rows && rows.length === 0 && (
         <EmptyState

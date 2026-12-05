@@ -6,10 +6,6 @@
  */
 
 const numberFormatter = new Intl.NumberFormat("en-US");
-const compactFormatter = new Intl.NumberFormat("en-US", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
 const percentFormatter = new Intl.NumberFormat("en-US", {
   style: "percent",
   minimumFractionDigits: 0,
@@ -31,11 +27,6 @@ function safeNumber(v: unknown): number | null {
 export function fmtInt(v: unknown): string {
   const n = safeNumber(v);
   return n === null ? "—" : numberFormatter.format(Math.round(n));
-}
-
-export function fmtCompact(v: unknown): string {
-  const n = safeNumber(v);
-  return n === null ? "—" : compactFormatter.format(n);
 }
 
 export function fmtDecimal(v: unknown, maxFraction = 4): string {
@@ -109,19 +100,6 @@ export function fmtBytes(bytes: unknown): string {
     idx += 1;
   }
   return `${decimalFormatter.format(value)} ${units[idx]}`;
-}
-
-export function fmtDate(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 export function fmtRelative(iso: string | null | undefined): string {

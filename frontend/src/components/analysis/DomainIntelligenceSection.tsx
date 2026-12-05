@@ -46,6 +46,7 @@ export function DomainIntelligenceSection({
 
   const [customInv, setCustomInv] = useState<InvestmentEvaluation | null>(null);
   const [invLoading, setInvLoading] = useState(false);
+  const [invError, setInvError] = useState<string | null>(null);
   const [invLandCost, setInvLandCost] = useState<string>("");
   const [invConstrCost, setInvConstrCost] = useState<string>("");
   const [invExpRev, setInvExpRev] = useState<string>("");
@@ -102,6 +103,7 @@ export function DomainIntelligenceSection({
   async function runCustomInvestment() {
     if (!datasetId) return;
     setInvLoading(true);
+    setInvError(null);
     try {
       const land = invLandCost ? Number(invLandCost) : undefined;
       const constr = invConstrCost ? Number(invConstrCost) : undefined;
@@ -124,8 +126,9 @@ export function DomainIntelligenceSection({
         cash_flow_schedule: cashSchedule,
       });
       setCustomInv(res);
-    } catch {
-      /* keep existing */
+    } catch (err) {
+      // Keep the previous result on screen, but say the new run failed.
+      setInvError(err instanceof ApiError ? err.message : (err as Error).message || "Evaluation failed.");
     } finally {
       setInvLoading(false);
     }
@@ -402,8 +405,13 @@ export function DomainIntelligenceSection({
                   />
                 </label>
                 <Button size="sm" variant="primary" loading={invLoading} onClick={runCustomInvestment}>
-                  Evaluate Investment
+                  {invError ? "Try again" : "Evaluate Investment"}
                 </Button>
+                {invError && (
+                  <span className="text-xs text-bad" role="alert">
+                    Couldn't evaluate the investment: {invError}
+                  </span>
+                )}
               </div>
             </div>
           )}

@@ -38,6 +38,7 @@ from app.analysis.profitability_analyzer import analyze_profitability
 from app.analysis.recommendation_engine import generate_domain_recommendations
 from app.analysis.risk_analyzer import assess_risks
 from app.analysis.scenario_engine import default_scenarios_for_domain
+from app.analysis.periods import safe_to_datetime
 from app.analysis.types import (
     HealthScore,
     LabeledMetric,
@@ -539,7 +540,7 @@ def _compute_revenue_growth(
     if df is None or not date_col or not rev_col or date_col not in df.columns or rev_col not in df.columns:
         return None
     tmp = df[[date_col, rev_col]].copy()
-    tmp["_dt"] = pd.to_datetime(tmp[date_col], errors="coerce")
+    tmp["_dt"] = safe_to_datetime(tmp[date_col], date_col, tmp)
     tmp["_v"] = pd.to_numeric(tmp[rev_col], errors="coerce")
     tmp = tmp.dropna(subset=["_dt", "_v"]).sort_values("_dt")
     if len(tmp) < 2:

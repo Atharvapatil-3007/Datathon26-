@@ -17,10 +17,11 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
+from app.api.auth import get_optional_user_id
 from app.chatbot.service import get_chatbot_service
 from app.chatbot.types import ChatMessage
 from app.utils.logging import get_logger
@@ -81,7 +82,9 @@ class SuggestionsResponse(BaseModel):
     status_code=status.HTTP_200_OK,
     summary="Send a message to the dataset intelligence chatbot",
 )
-async def chat_query(payload: ChatQueryRequest) -> Dict[str, Any]:
+async def chat_query(
+    payload: ChatQueryRequest, user_id: Optional[str] = Depends(get_optional_user_id)
+) -> Dict[str, Any]:
     log.info(
         "chat_query_requested",
         session_id=payload.session_id,
@@ -102,6 +105,7 @@ async def chat_query(payload: ChatQueryRequest) -> Dict[str, Any]:
         secondary_display_name=payload.secondary_display_name,
         market_display_name=payload.market_display_name,
         business_domain=payload.business_domain,
+        user_id=user_id,
     )
     return response.to_dict()
 
@@ -111,9 +115,11 @@ async def chat_query(payload: ChatQueryRequest) -> Dict[str, Any]:
     response_model=ChatSessionResponse,
     summary="Fetch conversation history for a chat session",
 )
-async def chat_get_session(session_id: str) -> ChatSessionResponse:
+async def chat_get_session(
+    session_id: str, user_id: Optional[str] = Depends(get_optional_user_id)
+) -> ChatSessionResponse:
     service = get_chatbot_service()
-    session = service.get_session(session_id)
+    session = service.get_session(session_id, user_id)
     if session is None:
         raise HTTPException(status_code=404, detail=f"Chat session '{session_id}' not found")
     return ChatSessionResponse(
@@ -131,9 +137,9 @@ async def chat_get_session(session_id: str) -> ChatSessionResponse:
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Clear a chat session",
 )
-async def chat_delete_session(session_id: str):
+async def chat_delete_session(session_id: str, user_id: Optional[str] = Depends(get_optional_user_id)):
     service = get_chatbot_service()
-    service.delete_session(session_id)
+    service.delete_session(session_id, user_id)
     return None
 
 
@@ -142,7 +148,9 @@ async def chat_delete_session(session_id: str):
     response_model=SuggestionsResponse,
     summary="Get context-aware suggested chatbot questions",
 )
-async def chat_suggestions(payload: SuggestionsRequest) -> SuggestionsResponse:
+async def chat_suggestions(
+    payload: SuggestionsRequest, user_id: Optional[str] = Depends(get_optional_user_id)
+) -> SuggestionsResponse:
     service = get_chatbot_service()
     items = await run_in_threadpool(
         service.suggestions_for,
@@ -153,5 +161,6 @@ async def chat_suggestions(payload: SuggestionsRequest) -> SuggestionsResponse:
         business_domain=payload.business_domain,
         last_intent=payload.last_intent,
         limit=payload.limit,
+        user_id=user_id,
     )
     return SuggestionsResponse(suggestions=list(items))

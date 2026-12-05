@@ -12,7 +12,7 @@ npm run dev
 ```
 
 Open http://localhost:5173. Requires the backend running on port 8000
-(`uvicorn app.main:app --reload` in `../backend`).
+(`python -m uvicorn app.main:app --reload --reload-dir app` in `../backend`).
 
 ## Scripts
 

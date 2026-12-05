@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { api, ApiError } from "@/lib/api";
+import type { DomainCatalogStatus } from "@/lib/domainCatalog";
 import type { BusinessDomainDescriptor, ColumnMappingItem } from "@/lib/types";
 
 export interface MappingTarget {
@@ -23,6 +24,8 @@ export function DomainSelectorCard({
   title = "Business Domain & Column Mapping",
   subtitle,
   compact = false,
+  domainsStatus,
+  onRetryDomains,
 }: {
   domains: BusinessDomainDescriptor[];
   selectedDomain: string;
@@ -35,6 +38,9 @@ export function DomainSelectorCard({
   title?: string;
   subtitle?: string;
   compact?: boolean;
+  /** Catalog state; without it an empty list is treated as still loading. */
+  domainsStatus?: DomainCatalogStatus;
+  onRetryDomains?: () => void;
 }) {
   const [activeTargetKey, setActiveTargetKey] = useState<string | null>(null);
   const [mappingItems, setMappingItems] = useState<ColumnMappingItem[]>([]);
@@ -49,6 +55,7 @@ export function DomainSelectorCard({
   const [error, setError] = useState<string | null>(null);
 
   const activeDom = domains.find((d) => d.domain_id === selectedDomain);
+  const catalogFailed = domains.length === 0 && domainsStatus === "error";
   const subs = activeDom?.subcategories ?? [];
 
   async function openMapping(target: MappingTarget) {
@@ -133,7 +140,11 @@ export function DomainSelectorCard({
               onDomainChange(e.target.value, "");
             }}
           >
-            {domains.length === 0 && <option value={selectedDomain || "general_business"}>Loading domains…</option>}
+            {domains.length === 0 && (
+              <option value={selectedDomain || "general_business"}>
+                {catalogFailed ? "Domains unavailable" : "Loading domains…"}
+              </option>
+            )}
             {domains.map((d) => (
               <option key={d.domain_id} value={d.domain_id}>
                 {d.display_name}
@@ -188,6 +199,20 @@ export function DomainSelectorCard({
         )}
       </div>
 
+      {catalogFailed && (
+        <div
+          role="alert"
+          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-bad/40 bg-bad-soft px-3 py-2 text-xs text-bad"
+        >
+          <span>Couldn't load the list of business domains. The analysis will use general business rules.</span>
+          {onRetryDomains && (
+            <Button size="sm" onClick={onRetryDomains}>
+              Try again
+            </Button>
+          )}
+        </div>
+      )}
+
       {detectHint && (
         <div className="mt-3 rounded-lg border border-brand-muted/50 bg-brand-soft/40 px-3 py-2 text-xs text-ink">
           {detectHint}
@@ -219,6 +244,7 @@ export function DomainSelectorCard({
                   </div>
                 </div>
                 <select
+                  aria-label={`Financial field for column ${m.source_column}`}
                   className="input text-xs max-w-[210px]"
                   value={mappingDraft[m.source_column] ?? ""}
                   onChange={(e) =>

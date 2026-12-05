@@ -1,10 +1,11 @@
-import { PropsWithChildren, useEffect, useState } from "react";
+import { PropsWithChildren, useEffect, useState, useSyncExternalStore } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import clsx from "clsx";
 import { BRAND } from "@/config/brand";
 import { api } from "@/lib/api";
+import { signOut, useAuth } from "@/lib/auth";
 import type { HealthResponse } from "@/lib/types";
-import { getLastDatasetId, getLastDatasetName } from "@/lib/assistantContext";
+import { getLastDatasetId, getLastDatasetName, subscribeActiveDataset } from "@/lib/assistantContext";
 
 /**
  * Institutional Graphite Terminal Shell — slim 236px sidebar, compact 48px
@@ -127,44 +128,44 @@ interface NavItem {
 
 function SidebarNav() {
   const location = useLocation();
-  const lastId = getLastDatasetId();
-  const lastName = getLastDatasetName();
+  // Subscribed, so deleting the active dataset updates the links immediately.
+  const lastId = useSyncExternalStore(subscribeActiveDataset, getLastDatasetId);
+  const lastName = useSyncExternalStore(subscribeActiveDataset, getLastDatasetName);
 
   const match = location.pathname.match(/^\/datasets\/([^/]+)/);
   const activeId = match?.[1] ?? lastId;
 
+  // Name shown only when it belongs to the dataset the links point at.
+  const activeName = activeId && activeId === lastId ? lastName : null;
+
   const main: NavItem[] = [
     { to: "/datasets", label: "Datasets", icon: <IconFolder />, end: true },
-    { to: "/upload", label: "Ingest data", icon: <IconUpload /> },
-    { to: "/assistant", label: "AI Assistant", icon: <IconSparkle /> },
+    { to: "/upload", label: "Upload data", icon: <IconUpload /> },
   ];
 
+  // One entry per destination: the analysis hub is where Self / Merger /
+  // Benchmark are chosen (and each analysis page has "Switch mode"), so
+  // "Analysis" stays highlighted on all of them instead of listing each.
   const contextual: NavItem[] = activeId
     ? [
-        { to: `/datasets/${activeId}`, label: "Profile dashboard", icon: <IconChart />, end: true },
-        { to: `/datasets/${activeId}/analysis`, label: "Analysis hub", icon: <IconLayers />, end: true },
-        { to: `/datasets/${activeId}/analysis/self`, label: "Self financial", icon: <IconTrend /> },
-        { to: `/datasets/${activeId}/analysis/merger`, label: "Merger model", icon: <IconMerger /> },
-        { to: `/datasets/${activeId}/analysis/benchmark`, label: "Benchmarking", icon: <IconTarget /> },
+        { to: `/datasets/${activeId}`, label: "Overview", icon: <IconChart />, end: true },
+        { to: `/datasets/${activeId}/analysis`, label: "Analysis", icon: <IconLayers /> },
+        { to: "/assistant", label: "AI Assistant", icon: <IconSparkle /> },
       ]
     : [];
 
   return (
-    <nav className="sidebar-command flex-1 overflow-y-auto py-4" aria-label="Command center">
+    <nav className="sidebar-command flex-1 overflow-y-auto py-4" aria-label="Main">
       <NavGroup label="Workspace" items={main} />
       {contextual.length > 0 && (
         <div className="mt-5 pt-4 border-t border-line">
-          {lastName && (
-            <div className="mx-3 mb-3 rounded-md border border-line bg-bg-card px-2.5 py-2">
-              <div className="font-mono text-[10px] text-ink-faint">
-                Active dataset
-              </div>
-              <div className="mt-0.5 text-xs font-medium text-ink truncate" title={lastName}>
-                {lastName}
-              </div>
+          <div className="mx-3 mb-2 rounded-md border border-line bg-bg-card px-2.5 py-2">
+            <div className="font-mono text-[10px] text-ink-faint">Active dataset</div>
+            <div className="mt-0.5 text-xs font-medium text-ink truncate" title={activeName ?? undefined}>
+              {activeName ?? "Selected dataset"}
             </div>
-          )}
-          <NavGroup label="Intelligence" items={contextual} />
+          </div>
+          <NavGroup label="" items={contextual} />
         </div>
       )}
     </nav>
@@ -182,9 +183,11 @@ function NavGroup({
 }) {
   return (
     <div className={className}>
-      <div className="px-4 mb-1.5 font-mono text-[11px] text-ink-faint font-medium">
-        {label}
-      </div>
+      {label && (
+        <div className="px-4 mb-1.5 font-mono text-[11px] text-ink-faint font-medium">
+          {label}
+        </div>
+      )}
       <ul className="space-y-0.5 px-2.5">
         {items.map((item) => (
           <li key={item.to}>
@@ -228,9 +231,11 @@ function TopBar({
 
   const routeLabel = routeContextLabel(location.pathname);
 
-  function signOut() {
-    window.localStorage.removeItem("finsight.authenticated");
-    navigate("/login", { replace: true });
+  const auth = useAuth();
+
+  async function handleSignOut() {
+    await signOut();
+    navigate("/", { replace: true });
   }
 
   return (
@@ -263,7 +268,7 @@ function TopBar({
             + Ingest dataset
           </Link>
           <BackendPill health={health} />
-          <UserChip onSignOut={signOut} />
+          <UserChip email={auth.user?.email ?? null} localMode={auth.status === "disabled"} onSignOut={handleSignOut} />
         </div>
       </div>
     </header>
@@ -336,13 +341,24 @@ function BackendStatus({ health }: { health: HealthResponse | null }) {
   );
 }
 
-function UserChip({ onSignOut }: { onSignOut: () => void }) {
+function UserChip({
+  email,
+  localMode,
+  onSignOut,
+}: {
+  email: string | null;
+  localMode: boolean;
+  onSignOut: () => void;
+}) {
+  const label = email ?? (localMode ? "Local mode" : "Analyst");
   return (
     <div className="flex items-center gap-1.5 rounded-md border border-line bg-bg-card pl-1.5 pr-2 py-0.5">
       <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-brand-soft border border-brand-muted/50 text-brand text-[10px] font-semibold">
-        A
+        {label.charAt(0).toUpperCase()}
       </span>
-      <span className="hidden sm:inline text-xs text-ink-muted">Analyst</span>
+      <span className="hidden sm:inline max-w-[180px] truncate text-xs text-ink-muted" title={label}>
+        {label}
+      </span>
       <button
         type="button"
         onClick={onSignOut}
@@ -404,38 +420,6 @@ function IconLayers() {
         strokeWidth="1.5"
         strokeLinejoin="round"
       />
-    </svg>
-  );
-}
-
-function IconTrend() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className="h-4 w-4">
-      <path
-        d="M3 17l6-6 4 4 8-8m0 0h-5m5 0v5"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-function IconMerger() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className="h-4 w-4">
-      <circle cx="9" cy="12" r="4.5" stroke="currentColor" strokeWidth="1.5" />
-      <circle cx="15" cy="12" r="4.5" stroke="currentColor" strokeWidth="1.5" />
-    </svg>
-  );
-}
-
-function IconTarget() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" className="h-4 w-4">
-      <circle cx="12" cy="12" r="7" stroke="currentColor" strokeWidth="1.5" />
-      <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.5" />
     </svg>
   );
 }

@@ -5,13 +5,14 @@ import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ErrorBanner, LoadingState } from "@/components/ui/States";
 import { api, ApiError } from "@/lib/api";
+import { loadDomainCatalog, useDomainCatalog } from "@/lib/domainCatalog";
 import { rememberDataset } from "@/lib/assistantContext";
 import { resolveInitialDomain, setStoredDomainSelection } from "@/lib/domainSelection";
 import { DomainSelectorCard } from "@/components/analysis/DomainSelectorCard";
+import { useDomainSave } from "@/components/analysis/useDomainSave";
 import type {
   AnalysisMode,
   AnalysisOption,
-  BusinessDomainDescriptor,
   DatasetSummary,
 } from "@/lib/types";
 
@@ -60,10 +61,16 @@ export default function AnalysisPickerPage() {
 
   const [dataset, setDataset] = useState<DatasetSummary | null>(null);
   const [options, setOptions] = useState<AnalysisOption[] | null>(null);
-  const [domains, setDomains] = useState<BusinessDomainDescriptor[]>([]);
+  const { domains, status: domainsStatus, retry: retryDomains } = useDomainCatalog();
   const [selectedDomain, setSelectedDomain] = useState<string>("");
   const [selectedSubcategory, setSelectedSubcategory] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const retryLoad = () => {
+    setError(null);
+    setLoadAttempt((n) => n + 1);
+  };
+  const domainSave = useDomainSave();
 
   useEffect(() => {
     if (!datasetId) return;
@@ -73,12 +80,11 @@ export default function AnalysisPickerPage() {
         const [ds, opts, domRes] = await Promise.all([
           api.getDataset(datasetId, ctrl.signal),
           api.getAnalysisOptions(ctrl.signal),
-          api.getDomains(ctrl.signal).catch(() => ({ domains: [] })),
+          loadDomainCatalog().then((list) => ({ domains: list })),
         ]);
         setDataset(ds);
         rememberDataset(ds.id, ds.original_filename);
         setOptions(opts.modes);
-        setDomains(domRes.domains);
         const init = resolveInitialDomain(ds);
         setSelectedDomain(init.domain || domRes.domains[0]?.domain_id || "general_business");
         setSelectedSubcategory(init.subcategory);
@@ -88,14 +94,14 @@ export default function AnalysisPickerPage() {
       }
     })();
     return () => ctrl.abort();
-  }, [datasetId]);
+  }, [datasetId, loadAttempt]);
 
   function handleDomainChange(nextDom: string, nextSub: string) {
     setSelectedDomain(nextDom);
     setSelectedSubcategory(nextSub);
     setStoredDomainSelection(datasetId, nextDom, nextSub);
     if (datasetId && nextDom) {
-      void api.updateDatasetDomain(datasetId, nextDom, nextSub || undefined).catch(() => undefined);
+      void domainSave.save(datasetId, nextDom, nextSub);
     }
   }
 
@@ -129,12 +135,15 @@ export default function AnalysisPickerPage() {
         }
       />
 
-      {error && <ErrorBanner title="Couldn't load options" detail={error} />}
+      {domainSave.notice}
+      {error && <ErrorBanner title="Couldn't load options" detail={error} onRetry={retryLoad} />}
       {!options && !error && <LoadingState message="Preparing analysis pipelines…" />}
 
-      {options && domains.length > 0 && (
+      {options && (
         <DomainSelectorCard
           domains={domains}
+          domainsStatus={domainsStatus}
+          onRetryDomains={retryDomains}
           selectedDomain={selectedDomain}
           selectedSubcategory={selectedSubcategory}
           onDomainChange={handleDomainChange}

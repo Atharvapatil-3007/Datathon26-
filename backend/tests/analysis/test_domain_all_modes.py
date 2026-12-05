@@ -29,7 +29,9 @@ from app.analysis.domain_intelligence import (
     MERGER_STRONG,
 )
 from app.analysis.merger_analyzer import run_merger_analysis
-from app.analysis.orchestrator import run_by_mode
+from app.analysis.benchmark_analyzer import run_benchmark_analysis
+from app.analysis.merger_analyzer import run_merger_analysis
+from app.analysis.self_analyzer import run_self_analysis
 from app.analysis.self_analyzer import run_self_analysis
 from app.chatbot.prompts import build_domain_mode_prompt
 from app.chatbot.service import ChatbotService
@@ -250,18 +252,18 @@ def test_6_mode_switching_orchestrator_and_chatbot_domain_context(tmp_path: Path
     ds_a = _builder_a_csv(tmp_path, "switch_a.csv")
     ds_b = _builder_b_csv(tmp_path, "switch_b.csv")
 
-    for mode, payload in (
-        ("self_analysis", {"dataset_id": ds_a, "business_domain": "real_estate"}),
+    for mode, run in (
+        ("self_analysis", lambda: run_self_analysis(ds_a, business_domain="real_estate")),
         (
             "merger_partnership_analysis",
-            {"primary_dataset_id": ds_a, "secondary_dataset_id": ds_b, "business_domain": "real_estate"},
+            lambda: run_merger_analysis(ds_a, ds_b, business_domain="real_estate"),
         ),
         (
             "competitor_market_benchmark",
-            {"primary_dataset_id": ds_a, "competitor_dataset_id": ds_b, "business_domain": "real_estate"},
+            lambda: run_benchmark_analysis(ds_a, ds_b, business_domain="real_estate"),
         ),
     ):
-        res = run_by_mode(mode, payload)
+        res = run()
         assert res.domain_analysis is not None
         assert res.domain_analysis["domain"] == "real_estate"
 

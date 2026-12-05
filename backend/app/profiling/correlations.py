@@ -64,7 +64,7 @@ def analyze_correlations(
     except Exception as exc:  # noqa: BLE001
         return CorrelationSummary(
             status=SectionStatus.UNAVAILABLE,
-            reason=f"Correlation computation failed: {exc}",
+            reason=f"Correlation computation failed ({type(exc).__name__}).",
         )
 
     # Convert NaN to None so the payload stays JSON-safe.

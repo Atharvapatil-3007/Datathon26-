@@ -1,24 +1,94 @@
-import { FormEvent, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { FormEvent, useEffect, useState } from "react";
+import { Navigate, useLocation } from "react-router-dom";
 import { BRAND } from "@/config/brand";
+import { AuthError, initAuth, retryAuth, sendPasswordReset, signIn, signUp, updatePassword, useAuth } from "@/lib/auth";
+
+type Mode = "signin" | "signup" | "reset";
+
+const MODE_TEXT: Record<Mode, { title: string; blurb: string; button: string }> = {
+  signin: {
+    title: `Sign in to ${BRAND.name}`,
+    blurb: "Open your datasets and financial intelligence terminal.",
+    button: "Sign in",
+  },
+  signup: {
+    title: "Create your account",
+    blurb: "Your datasets, analyses and chats are private to your account.",
+    button: "Create account",
+  },
+  reset: {
+    title: "Reset your password",
+    blurb: "We'll email you a link to sign in and choose a new password.",
+    button: "Send reset link",
+  },
+};
 
 export default function LoginPage() {
-  const navigate = useNavigate();
   const location = useLocation();
+  const auth = useAuth();
+  const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    void initAuth();
+  }, []);
+
+  const destination = (location.state as { from?: string } | null)?.from ?? "/datasets";
+  if (auth.status === "signedIn" && auth.recovery) {
+    return <SetPasswordPage />;
+  }
+  if (auth.status === "signedIn") {
+    return <Navigate to={destination} replace />;
+  }
+
+  function switchMode(next: Mode) {
+    setMode(next);
+    setError(null);
+    setNotice(null);
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!email.trim() || !password.trim()) {
-      setError("Enter your email and password to continue.");
+    setError(null);
+    setNotice(null);
+    const cleanEmail = email.trim();
+    if (!cleanEmail || (mode !== "reset" && !password)) {
+      setError(mode === "reset" ? "Enter your email address." : "Enter your email and password to continue.");
       return;
     }
-    window.localStorage.setItem("finsight.authenticated", "true");
-    const destination = (location.state as { from?: string } | null)?.from ?? "/datasets";
-    navigate(destination, { replace: true });
+    if (mode === "signup" && password.length < 8) {
+      setError("Use at least 8 characters for your password.");
+      return;
+    }
+    setBusy(true);
+    try {
+      if (mode === "signin") {
+        await signIn(cleanEmail, password);
+      } else if (mode === "signup") {
+        const outcome = await signUp(cleanEmail, password);
+        if (outcome === "confirmEmail") {
+          setMode("signin");
+          setPassword("");
+          setNotice(`Check ${cleanEmail} for a confirmation link, then sign in.`);
+        }
+      } else {
+        await sendPasswordReset(cleanEmail);
+        setMode("signin");
+        setNotice(`If an account exists for ${cleanEmail}, a reset link is on its way.`);
+      }
+    } catch (err) {
+      setError(err instanceof AuthError ? err.message : "Something went wrong. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   }
+
+  const text = MODE_TEXT[mode];
+  const authReady = auth.status === "signedOut";
 
   return (
     <main className="login-page min-h-screen px-4 py-8 md:px-10 flex items-center justify-center">
@@ -129,12 +199,30 @@ export default function LoginPage() {
 
             <div className="eyebrow">Workspace access</div>
             <h2 className="mt-2 text-2xl sm:text-3xl font-semibold tracking-tight text-ink">
-              Sign in to {BRAND.name}
+              {text.title}
             </h2>
-            <p className="mt-2 text-sm leading-relaxed text-ink-muted">
-              Enter your analyst credentials to open your datasets and financial intelligence terminal.
-            </p>
+            <p className="mt-2 text-sm leading-relaxed text-ink-muted">{text.blurb}</p>
 
+            {auth.status === "unavailable" && (
+              <div className="mt-6 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5 text-xs text-warn" role="alert">
+                {auth.error}
+                <button type="button" className="ml-2 font-semibold underline" onClick={() => void retryAuth()}>
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {auth.status === "disabled" && (
+              <div className="mt-6 rounded-lg border border-line-strong bg-bg-soft px-3 py-3 text-xs text-ink-muted">
+                Sign-in isn't configured on this server (no Supabase URL / anon key), so the app runs in
+                single-user local mode.
+                <a href={destination} className="btn-primary mt-3 w-full justify-center py-2">
+                  Continue in local mode <span aria-hidden>→</span>
+                </a>
+              </div>
+            )}
+
+            <fieldset disabled={!authReady || busy} className={authReady ? "" : "opacity-50"}>
             <div className="mt-8 space-y-4">
               <div>
                 <label className="block text-xs font-medium text-ink-muted mb-1.5" htmlFor="email">
@@ -151,22 +239,36 @@ export default function LoginPage() {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-ink-muted mb-1.5" htmlFor="password">
-                  Password
-                </label>
-                <input
-                  id="password"
-                  className="input w-full"
-                  type="password"
-                  autoComplete="current-password"
-                  placeholder="Enter your password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                />
-              </div>
+              {mode !== "reset" && (
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="block text-xs font-medium text-ink-muted" htmlFor="password">
+                      Password
+                    </label>
+                    {mode === "signin" && (
+                      <button type="button" className="text-[11px] text-brand hover:underline" onClick={() => switchMode("reset")}>
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="password"
+                    className="input w-full"
+                    type="password"
+                    autoComplete={mode === "signup" ? "new-password" : "current-password"}
+                    placeholder={mode === "signup" ? "At least 8 characters" : "Enter your password"}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
+                </div>
+              )}
             </div>
 
+            {notice && (
+              <p className="mt-3 rounded-lg border border-good/40 bg-good-soft px-3 py-2 text-xs text-good" role="status">
+                {notice}
+              </p>
+            )}
             {error && (
               <p className="mt-3 rounded-lg border border-bad/40 bg-bad-soft px-3 py-2 text-xs text-bad" role="alert">
                 {error}
@@ -174,8 +276,27 @@ export default function LoginPage() {
             )}
 
             <button className="btn-primary mt-6 w-full justify-center py-2.5" type="submit">
-              Enter workspace <span aria-hidden>→</span>
+              {busy ? "Please wait…" : text.button} {!busy && <span aria-hidden>→</span>}
             </button>
+            </fieldset>
+
+            <p className="mt-5 text-center text-xs text-ink-muted">
+              {mode === "signin" ? (
+                <>
+                  New here?{" "}
+                  <button type="button" className="font-semibold text-brand hover:underline" onClick={() => switchMode("signup")}>
+                    Create an account
+                  </button>
+                </>
+              ) : (
+                <>
+                  {mode === "signup" ? "Already have an account? " : "Remembered it? "}
+                  <button type="button" className="font-semibold text-brand hover:underline" onClick={() => switchMode("signin")}>
+                    Sign in
+                  </button>
+                </>
+              )}
+            </p>
 
             <p className="mt-6 text-center text-[11px] text-ink-faint">
               Provenance-first financial intelligence · All metrics strictly traced.
@@ -183,6 +304,59 @@ export default function LoginPage() {
           </form>
         </section>
       </div>
+    </main>
+  );
+}
+
+/** Shown after a password-reset link: choose a new password. */
+export function SetPasswordPage() {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (password.length < 8) {
+      setError("Use at least 8 characters for your password.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await updatePassword(password);
+    } catch (err) {
+      setError(err instanceof AuthError ? err.message : "Couldn't update your password. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="login-page flex min-h-screen items-center justify-center px-4">
+      <form onSubmit={submit} className="w-full max-w-sm rounded-xl border border-line-strong bg-bg-card p-8 shadow-elev">
+        <div className="eyebrow">Account recovery</div>
+        <h2 className="mt-2 text-2xl font-semibold tracking-tight text-ink">Choose a new password</h2>
+        <label className="mt-6 mb-1.5 block text-xs font-medium text-ink-muted" htmlFor="new-password">
+          New password
+        </label>
+        <input
+          id="new-password"
+          className="input w-full"
+          type="password"
+          autoComplete="new-password"
+          placeholder="At least 8 characters"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+        {error && (
+          <p className="mt-3 rounded-lg border border-bad/40 bg-bad-soft px-3 py-2 text-xs text-bad" role="alert">
+            {error}
+          </p>
+        )}
+        <button className="btn-primary mt-6 w-full justify-center py-2.5" type="submit" disabled={busy}>
+          {busy ? "Saving…" : "Save password"}
+        </button>
+      </form>
     </main>
   );
 }

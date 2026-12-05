@@ -21,4 +21,3 @@ export const BRAND = {
 } as const;
 
 /** Value-only shortcut for React contexts. */
-export type Brand = typeof BRAND;

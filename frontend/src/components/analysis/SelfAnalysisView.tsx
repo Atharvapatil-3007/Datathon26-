@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import {
   Area,
@@ -19,7 +19,6 @@ import {
 } from "recharts";
 import { Card } from "@/components/ui/Card";
 import { MetricCard } from "@/components/ui/MetricCard";
-import { InsightCard } from "@/components/ui/InsightCard";
 import {
   AXIS_TICK,
   AXIS_TICK_TEXT,
@@ -30,14 +29,24 @@ import {
 import {
   ConfidenceFooter,
   HealthCard,
-  InsightsCard,
   RatiosTable,
-  SwotBoard,
   formatMetricValue,
 } from "./_shared";
 import { fmtCompactCurrency } from "@/lib/format";
 import { DomainIntelligenceSection } from "./DomainIntelligenceSection";
-import type { AnalysisResult, LabeledMetric } from "@/lib/types";
+import { AnalystBriefing, prefetchBriefing } from "./AnalystBriefing";
+import { IssueSolutionsList } from "./solutions/IssueSolutionsList";
+import {
+  AnalysisSections,
+  AtAGlance,
+  FindingsList,
+  PointList,
+  SuggestionList,
+  SummaryBlock,
+  countHigh,
+  type AnalysisSection,
+} from "./AnalysisSections";
+import type { AnalysisResult, DomainAnalysisPayload, LabeledMetric } from "@/lib/types";
 
 const KPI_ORDER = [
   "revenue",
@@ -67,6 +76,9 @@ export function SelfAnalysisView({
   result: AnalysisResult;
   datasetId?: string;
 }) {
+  // Start the AI briefing right away, whichever section the reader opens first.
+  useEffect(() => prefetchBriefing(result), [result]);
+
   const rankedMetrics = useMemo(
     () => [...result.metrics].sort((a, b) => rank(a.metric_id) - rank(b.metric_id)),
     [result.metrics],
@@ -221,22 +233,11 @@ export function SelfAnalysisView({
   const strengths = result.strengths;
   const opportunities = result.opportunities;
 
-  return (
-    <div className="space-y-6">
-      <Card eyebrow="Executive summary" title="Analytical narrative">
-        <p className="text-sm text-ink-muted leading-relaxed text-pretty">
-          {result.summary_text || "Summary unavailable."}
-        </p>
-        {result.warnings.length > 0 && (
-          <ul className="mt-3 space-y-1 text-xs text-warn">
-            {result.warnings.slice(0, 4).map((w) => (
-              <li key={w}>· {w}</li>
-            ))}
-          </ul>
-        )}
-      </Card>
+  const weaknesses = result.weaknesses;
+  const findingsCount = result.insights.filter((i) => i.kind === "observation" || i.kind === "analysis").length;
+  const hasDomain = Boolean(result.domain_analysis && "industry_kpis" in result.domain_analysis);
 
-      {kpiMetrics.length > 0 && (
+  const kpiBlock = kpiMetrics.length > 0 && (
         <section>
           <div className="mb-3 flex items-baseline justify-between">
             <div>
@@ -253,8 +254,10 @@ export function SelfAnalysisView({
             ))}
           </div>
         </section>
-      )}
+      );
 
+  const performanceBlock = (
+    <>
       {(revVsProfitData.length > 0 || marginSeriesInfo.data.length > 0) && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {revVsProfitData.length > 0 && (
@@ -445,55 +448,18 @@ export function SelfAnalysisView({
         </Card>
       )}
 
-      {result.financial_health && <HealthCard health={result.financial_health} />}
+      {revVsProfitData.length === 0 &&
+        marginSeriesInfo.data.length === 0 &&
+        trendMetrics.length === 0 &&
+        currencySnapshot.length < 2 && (
+          <p className="rounded-xl border border-dashed border-line-strong px-6 py-10 text-center text-sm text-ink-muted">
+            The dataset doesn't contain multi-period figures, so there are no performance trends to chart.
+          </p>
+        )}
+    </>
+  );
 
-      {(risks.length > 0 || opportunities.length > 0 || strengths.length > 0) && (
-        <Card
-          eyebrow="Strategic posture"
-          title="Risks & opportunities"
-          subtitle="Prioritised signals surfaced from the data."
-          bodyClassName="p-0"
-        >
-          <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-line">
-            <div className="p-5 space-y-3">
-              <div className="text-xs font-display font-semibold text-bad">Risks</div>
-              {risks.length === 0 ? (
-                <p className="text-xs text-ink-faint">No material risks flagged.</p>
-              ) : (
-                risks.slice(0, 4).map((r) => (
-                  <InsightCard
-                    key={r.title}
-                    kind="risk"
-                    title={r.title}
-                    body={r.description}
-                    priority={r.severity}
-                  />
-                ))
-              )}
-            </div>
-            <div className="p-5 space-y-3">
-              <div className="text-xs font-display font-semibold text-good">
-                Opportunities &amp; strengths
-              </div>
-              {opportunities.length === 0 && strengths.length === 0 ? (
-                <p className="text-xs text-ink-faint">
-                  None identified in the current data.
-                </p>
-              ) : (
-                <>
-                  {opportunities.slice(0, 4).map((o) => (
-                    <InsightCard key={`opp-${o}`} kind="opportunity" title={o} />
-                  ))}
-                  {strengths.slice(0, 3).map((s) => (
-                    <InsightCard key={`str-${s}`} kind="observation" title={s} />
-                  ))}
-                </>
-              )}
-            </div>
-          </div>
-        </Card>
-      )}
-
+  const ratiosBlock = (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <div
           className={
@@ -602,35 +568,138 @@ export function SelfAnalysisView({
           </Card>
         )}
       </div>
-
-      <SwotBoard
-        strengths={strengths}
-        weaknesses={result.weaknesses}
-        opportunities={opportunities}
-        risks={risks.map((r) => r.title)}
-      />
-
-      <InsightsCard
-        insights={result.insights}
-        recommendations={result.recommendations}
-      />
-
-      {result.domain_analysis && "industry_kpis" in result.domain_analysis && (
-        <DomainIntelligenceSection
-          datasetId={datasetId ?? result.primary_entity?.entity_id}
-          domainData={result.domain_analysis}
-        />
-      )}
-
-      {result.confidence && (
-        <ConfidenceFooter
-          overall={result.confidence.overall}
-          coverage={result.confidence.metric_coverage}
-          notes={result.confidence.notes}
-        />
-      )}
-    </div>
   );
+
+  const sections: AnalysisSection[] = [
+    {
+      id: "briefing",
+      group: "Summary",
+      label: "AI analyst",
+      description: "A plain-language briefing from AI agents that studied your data like a human analyst — what's happening, why, and what to do.",
+      tone: "brand",
+      render: () => <AnalystBriefing result={result} />,
+    },
+    {
+      id: "overview",
+      group: "Summary",
+      label: "Overview",
+      description: "The headline story: summary, key KPIs, overall financial health and what the analysis found.",
+      tone: "brand",
+      render: (go) => (
+        <>
+          <SummaryBlock text={result.summary_text} warnings={result.warnings} />
+          {kpiBlock}
+          <AtAGlance
+            go={go}
+            items={[
+              { id: "strengths", label: "Strengths", count: strengths.length, tone: "good", hint: "What's working well" },
+              { id: "weaknesses", label: "Weaknesses", count: weaknesses.length, tone: "warn", hint: "Areas to improve" },
+              { id: "risks", label: "Risks", count: risks.length, tone: "bad", hint: `${countHigh(risks)} high severity` },
+              { id: "opportunities", label: "Opportunities", count: opportunities.length, tone: "info", hint: "Where to grow" },
+              { id: "findings", label: "Key findings", count: findingsCount, tone: "neutral", hint: "Observations & analysis" },
+              { id: "suggestions", label: "Suggestions", count: result.recommendations.length, tone: "brand", hint: `${countHigh(result.recommendations)} to do first` },
+            ]}
+          />
+          {result.financial_health && <HealthCard health={result.financial_health} />}
+          {result.confidence && (
+            <ConfidenceFooter
+              overall={result.confidence.overall}
+              coverage={result.confidence.metric_coverage}
+              notes={result.confidence.notes}
+            />
+          )}
+        </>
+      ),
+    },
+    {
+      id: "performance",
+      group: "Numbers",
+      label: "Performance",
+      description: "How revenue, profit and margins have moved across periods.",
+      tone: "info",
+      render: () => performanceBlock,
+    },
+    {
+      id: "ratios",
+      group: "Numbers",
+      label: "Ratios",
+      description: "Profitability, efficiency, liquidity and leverage ratios computed from your data.",
+      count: result.ratios.filter((r) => r.value !== null && r.status !== "unavailable").length,
+      tone: "info",
+      render: () => ratiosBlock,
+    },
+    {
+      id: "strengths",
+      group: "Assessment",
+      label: "Strengths",
+      description: "What the business is doing well, according to its own figures.",
+      count: strengths.length,
+      tone: "good",
+      render: () => <PointList items={strengths} tone="good" empty="No clear strengths were identified in the current data." />,
+    },
+    {
+      id: "weaknesses",
+      group: "Assessment",
+      label: "Weaknesses",
+      description: "Areas that are underperforming and are worth improving.",
+      count: weaknesses.length,
+      tone: "warn",
+      render: () => <IssueSolutionsList result={result} source="weakness" empty="No material weaknesses were identified." />,
+    },
+    {
+      id: "risks",
+      group: "Assessment",
+      label: "Risks",
+      description: "Signals that could hurt performance, grouped by severity.",
+      count: risks.length,
+      tone: "bad",
+      render: () => <IssueSolutionsList result={result} source="risk" empty="No material risks were flagged." />,
+    },
+    {
+      id: "opportunities",
+      group: "Assessment",
+      label: "Opportunities",
+      description: "Where the data suggests room to grow or improve returns.",
+      count: opportunities.length,
+      tone: "info",
+      render: () => <PointList items={opportunities} tone="info" empty="No specific opportunities were identified in the current data." />,
+    },
+    {
+      id: "findings",
+      group: "Action",
+      label: "Key findings",
+      description: "What the data directly shows, and what those numbers imply.",
+      count: findingsCount,
+      tone: "neutral",
+      render: () => <FindingsList insights={result.insights} empty="The insight engine had nothing material to flag." />,
+    },
+    {
+      id: "suggestions",
+      group: "Action",
+      label: "Suggestions",
+      description: "Recommended next steps, ordered by priority.",
+      count: result.recommendations.length,
+      tone: "brand",
+      render: () => <SuggestionList items={result.recommendations} empty="No recommendations were generated for this dataset." />,
+    },
+    {
+      id: "industry",
+      group: "Action",
+      label: "Industry view",
+      description: "Industry-specific KPIs, forecasts and scenarios for the detected business domain.",
+      tone: "brand",
+      hidden: !hasDomain,
+      render: () =>
+        hasDomain && (
+          <DomainIntelligenceSection
+            datasetId={datasetId ?? result.primary_entity?.entity_id}
+            domainData={result.domain_analysis as DomainAnalysisPayload}
+          />
+        ),
+    },
+  ];
+
+  return <AnalysisSections sections={sections} />;
 }
 
 function ExecMetric({

@@ -1,0 +1,456 @@
+/* -------------------------------------------------------------------------
+   FinSight landing page — scoped under .lp
+   Scroll-linked values arrive as CSS custom properties set from JS:
+     --hero-p   0 → 1 as the hero scrolls out of view
+     --steps-p  0 → 1 across the "How it works" section
+   ------------------------------------------------------------------------- */
+
+.lp {
+  --lp-accent: #10b981;
+  --lp-accent-2: #2dd4bf;
+  --hero-p: 0;
+  background: #0b0c0e;
+  color: #f3f4f6;
+  overflow-x: clip;
+}
+
+.lp a { color: inherit; text-decoration: none; }
+
+/* Frame lines + corner ticks, echoing an instrument panel */
+.lp-frame {
+  position: relative;
+  max-width: 1240px;
+  margin: 0 auto;
+  border-left: 1px solid #1c1f24;
+  border-right: 1px solid #1c1f24;
+}
+.lp-tick {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  color: #3a3f48;
+}
+.lp-tick::before,
+.lp-tick::after {
+  content: "";
+  position: absolute;
+  background: currentColor;
+}
+.lp-tick::before { left: 4px; top: 0; width: 1px; height: 9px; }
+.lp-tick::after { top: 4px; left: 0; height: 1px; width: 9px; }
+
+/* ---------- Nav ---------- */
+.lp-nav {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  backdrop-filter: blur(14px);
+  background: rgba(11, 12, 14, 0.72);
+  border-bottom: 1px solid #1a1d22;
+}
+.lp-nav-link {
+  font-size: 13px;
+  color: #9ca3af;
+  transition: color 150ms ease;
+}
+.lp-nav-link:hover { color: #f3f4f6; }
+
+.lp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 8px;
+  padding: 10px 18px;
+  font-size: 13.5px;
+  font-weight: 500;
+  transition: transform 150ms ease, background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lp-btn:active { transform: translateY(1px); }
+.lp-btn-primary {
+  background: linear-gradient(180deg, #14c48c, #0ea472);
+  color: #04130d;
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.45), 0 10px 30px -10px rgba(16, 185, 129, 0.65);
+}
+.lp-btn-primary:hover { box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.7), 0 14px 36px -10px rgba(16, 185, 129, 0.8); }
+.lp-btn-ghost {
+  border: 1px solid #30343c;
+  color: #e5e7eb;
+  background: rgba(255, 255, 255, 0.02);
+}
+.lp-btn-ghost:hover { border-color: #4b5160; background: rgba(255, 255, 255, 0.05); }
+
+/* ---------- Hero ---------- */
+.lp-hero {
+  position: relative;
+  min-height: min(calc(100vh - 61px), 1000px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 40px 24px 28px;
+}
+.lp-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(60% 45% at 50% 30%, rgba(16, 185, 129, 0.10), transparent 70%),
+    radial-gradient(40% 30% at 50% 85%, rgba(45, 212, 191, 0.05), transparent 70%);
+  pointer-events: none;
+}
+.lp-grid-bg {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(70% 60% at 50% 35%, #000 30%, transparent 80%);
+  pointer-events: none;
+}
+
+/* Fan of cards */
+.lp-fan {
+  position: relative;
+  width: 100%;
+  max-width: 900px;
+  height: 330px;
+  margin-top: 8px;
+  perspective: 1400px;
+  --fan-k: 1;
+  /* Cards drift apart and up as the user scrolls past the hero */
+  transform: translateY(calc(var(--hero-p) * -60px));
+}
+.lp-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 196px;
+  height: 262px;
+  margin-left: -98px;
+  margin-top: -131px;
+  border-radius: 14px;
+  background: linear-gradient(165deg, #1b1e23 0%, #121418 60%, #0f1114 100%);
+  border: 1px solid #2a2e36;
+  box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255,255,255,0.04);
+  padding: 14px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  cursor: pointer;
+  transition:
+    transform 900ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 700ms ease,
+    filter 700ms ease,
+    border-color 400ms ease;
+  will-change: transform;
+}
+.lp-card[data-slot="0"] { border-color: rgba(52, 211, 153, 0.5); box-shadow: 0 40px 80px -24px rgba(0,0,0,0.85), 0 0 0 1px rgba(16,185,129,0.15), 0 0 60px -10px rgba(16,185,129,0.25); }
+.lp-card[data-slot="-2"],
+.lp-card[data-slot="2"] { filter: brightness(0.62) saturate(0.7); }
+.lp-card[data-slot="-1"],
+.lp-card[data-slot="1"] { filter: brightness(0.82); }
+.lp-card-title {
+  font-family: "Manrope", sans-serif;
+  font-weight: 800;
+  font-size: 26px;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: #fafafa;
+}
+.lp-card-id {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 9.5px;
+  color: #6b7280;
+}
+.lp-card-visual {
+  flex: 1;
+  margin: 10px -2px 8px;
+  border-radius: 10px;
+  background: radial-gradient(120% 90% at 50% 0%, #1d2228 0%, #121418 70%);
+  border: 1px solid #22262d;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+.lp-card-foot {
+  display: flex;
+  justify-content: space-between;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 9.5px;
+  color: #8b929c;
+}
+
+/* Caption under the fan that explains the active card */
+.lp-caption {
+  min-height: 62px;
+  text-align: center;
+  max-width: 560px;
+}
+.lp-caption-inner { animation: lpCaptionIn 600ms cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes lpCaptionIn {
+  from { opacity: 0; transform: translateY(8px); filter: blur(4px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+.lp-dots button {
+  width: 22px;
+  height: 3px;
+  border-radius: 2px;
+  background: #2a2e36;
+  transition: background-color 300ms ease, width 300ms ease;
+}
+.lp-dots button[aria-current="true"] { background: var(--lp-accent); width: 34px; }
+
+.lp-headline {
+  font-family: "Manrope", sans-serif;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: -0.035em;
+  line-height: 0.98;
+  font-size: clamp(2.4rem, 6.2vw, 4.6rem);
+  text-align: center;
+  background: linear-gradient(180deg, #ffffff 30%, #9aa1ab 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  transform: translateY(calc(var(--hero-p) * 40px));
+  opacity: calc(1 - var(--hero-p) * 0.8);
+}
+
+/* ---------- Generic sections ---------- */
+.lp-section {
+  position: relative;
+  padding: 120px 40px;
+  border-top: 1px solid #16191d;
+  scroll-margin-top: 60px;
+}
+@media (max-width: 720px) {
+  .lp-section { padding: 84px 20px; }
+}
+.lp-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #34d399;
+}
+.lp-eyebrow::before {
+  content: "";
+  width: 18px;
+  height: 1px;
+  background: currentColor;
+}
+.lp-h2 {
+  font-family: "Manrope", sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.06;
+  font-size: clamp(1.9rem, 3.6vw, 3rem);
+  color: #f9fafb;
+}
+.lp-lead {
+  color: #9ca3af;
+  font-size: 16px;
+  line-height: 1.65;
+}
+.lp-panel {
+  border: 1px solid #22262d;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #15171b, #111316);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.03);
+}
+.lp-panel-hover { transition: border-color 250ms ease, transform 250ms ease, background-color 250ms ease; }
+.lp-panel-hover:hover { border-color: #353a44; transform: translateY(-3px); }
+
+/* Scroll reveal */
+[data-reveal] {
+  opacity: 0;
+  transform: translateY(28px);
+  filter: blur(6px);
+  transition:
+    opacity 900ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 900ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 900ms ease;
+  transition-delay: var(--d, 0ms);
+}
+[data-reveal="left"] { transform: translateX(-36px); }
+[data-reveal="right"] { transform: translateX(36px); }
+[data-reveal="scale"] { transform: scale(0.94); }
+[data-reveal].is-in { opacity: 1; transform: none; filter: none; }
+
+/* Problem: before/after strike */
+.lp-strike {
+  position: relative;
+  color: #6b7280;
+}
+.lp-strike::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 52%;
+  height: 2px;
+  width: 0;
+  background: #ef4444;
+  transition: width 900ms cubic-bezier(0.22, 1, 0.36, 1) 500ms;
+}
+.is-in .lp-strike::after,
+.lp-strike.is-in::after { width: 100%; }
+
+/* How it works — sticky rail with progress */
+.lp-steps {
+  --steps-p: 0;
+}
+.lp-rail {
+  position: absolute;
+  left: 19px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  background: #1f2329;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.lp-rail::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #10b981, #2dd4bf);
+  transform-origin: top;
+  transform: scaleY(var(--steps-p));
+}
+.lp-step-dot {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 12px;
+  background: #121418;
+  border: 1px solid #2a2e36;
+  color: #6b7280;
+  transition: all 400ms ease;
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+}
+.lp-step.is-active .lp-step-dot {
+  border-color: #10b981;
+  color: #04130d;
+  background: #10b981;
+  box-shadow: 0 0 0 6px rgba(16, 185, 129, 0.12);
+}
+.lp-step { opacity: 0.45; transition: opacity 400ms ease; }
+.lp-step.is-active { opacity: 1; }
+
+/* Modes */
+.lp-mode-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  color: #34d399;
+}
+
+/* Assistant mock */
+.lp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid;
+}
+.lp-typing span {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 3px;
+  border-radius: 50%;
+  background: #6b7280;
+  animation: lpBlink 1.2s infinite ease-in-out;
+}
+.lp-typing span:nth-child(2) { animation-delay: 0.15s; }
+.lp-typing span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes lpBlink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+
+/* Industry marquee */
+.lp-marquee {
+  display: flex;
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+.lp-marquee-track {
+  display: flex;
+  gap: 12px;
+  padding-right: 12px;
+  flex-shrink: 0;
+  animation: lpMarquee 38s linear infinite;
+}
+@keyframes lpMarquee { to { transform: translateX(-100%); } }
+
+/* Animated sparkline / bars inside cards */
+.lp-draw {
+  stroke-dasharray: 400;
+  stroke-dashoffset: 400;
+  animation: lpDraw 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes lpDraw { to { stroke-dashoffset: 0; } }
+.lp-bar { transform-box: fill-box; transform-origin: bottom; animation: lpGrow 1.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.lp-bar-x { transform-box: fill-box; transform-origin: left; animation: lpGrowX 1.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes lpGrow { from { transform: scaleY(0.1); } }
+@keyframes lpGrowX { from { transform: scaleX(0.1); } }
+.lp-ring { animation: lpRing 1.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes lpRing { from { stroke-dashoffset: var(--c); } }
+
+.lp-counter { font-variant-numeric: tabular-nums; }
+
+/* Scroll cue */
+.lp-scroll-cue {
+  width: 20px;
+  height: 32px;
+  border: 1.5px solid #3a3f48;
+  border-radius: 12px;
+  position: relative;
+}
+.lp-scroll-cue::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  width: 3px;
+  height: 6px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: #10b981;
+  animation: lpCue 1.8s infinite;
+}
+@keyframes lpCue { 0% { opacity: 0; transform: translateY(0); } 30% { opacity: 1; } 100% { opacity: 0; transform: translateY(10px); } }
+
+@media (max-width: 760px) {
+  .lp-fan { height: 290px; --fan-k: 0.52; }
+  .lp-card { width: 160px; height: 222px; margin-left: -80px; margin-top: -111px; }
+  .lp-card-title { font-size: 21px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp *, .lp *::before, .lp *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+  [data-reveal] { opacity: 1; transform: none; filter: none; }
+  .lp-fan, .lp-headline { transform: none; opacity: 1; }
+}

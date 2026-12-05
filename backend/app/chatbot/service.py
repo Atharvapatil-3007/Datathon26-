@@ -33,6 +33,7 @@ from app.chatbot.prompts import (
     NO_DATASET_MESSAGE,
 )
 from app.chatbot.query_engine import answer as run_query_engine
+from app.utils.errors import error_reference
 from app.chatbot.session_store import SessionState, get_session_store
 from app.chatbot.suggestions import suggest_followups, suggest_starter_questions
 from app.chatbot.types import (
@@ -73,10 +74,15 @@ class ChatbotService:
             market_dataset_id=market_dataset_id,
         )
 
-    def get_session(self, session_id: str) -> Optional[SessionState]:
-        return get_session_store().get(session_id)
+    def get_session(self, session_id: str, user_id: Optional[str] = None) -> Optional[SessionState]:
+        session = get_session_store().get(session_id)
+        if session is None or session.owner_id != user_id:
+            return None
+        return session
 
-    def delete_session(self, session_id: str) -> bool:
+    def delete_session(self, session_id: str, user_id: Optional[str] = None) -> bool:
+        if self.get_session(session_id, user_id) is None:
+            return False
         return get_session_store().delete(session_id)
 
     def suggestions_for(
@@ -89,6 +95,7 @@ class ChatbotService:
         business_domain: Optional[str] = None,
         last_intent: Optional[str] = None,
         limit: int = 6,
+        user_id: Optional[str] = None,
     ) -> List[str]:
         try:
             ctx = build_context(
@@ -97,6 +104,7 @@ class ChatbotService:
                 secondary_dataset_id=secondary_dataset_id,
                 market_dataset_id=market_dataset_id,
                 business_domain=business_domain,
+                user_id=user_id,
             )
         except DatasetNotFoundError:
             return []
@@ -123,6 +131,7 @@ class ChatbotService:
         secondary_display_name: Optional[str] = None,
         market_display_name: Optional[str] = None,
         business_domain: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> ChatResponse:
         started = time.perf_counter()
 
@@ -133,6 +142,7 @@ class ChatbotService:
             analysis_mode=analysis_mode,
             secondary_dataset_id=secondary_dataset_id,
             market_dataset_id=market_dataset_id,
+            owner_id=user_id,
         )
 
         # 1. Guardrail
@@ -203,6 +213,7 @@ class ChatbotService:
                 secondary_display_name=secondary_display_name,
                 market_display_name=market_display_name,
                 business_domain=business_domain,
+                user_id=user_id,
             )
         except DatasetNotFoundError as exc:
             msg = store.append_assistant(
@@ -245,11 +256,12 @@ class ChatbotService:
                 suggestions=[],
                 warnings=[exc.message],
             )
-        except Exception as exc:  # noqa: BLE001
-            log.exception("chatbot_context_build_failed")
+        except Exception:  # noqa: BLE001
+            ref = error_reference()
+            log.exception("chatbot_context_build_failed", reference=ref)
             fallback = (
-                "I couldn't assemble the analytical context for this dataset. "
-                f"Details: {exc}"
+                "I couldn't assemble the analytical context for this dataset because of a "
+                f"server error (reference {ref}). Try again, or re-run the analysis."
             )
             msg = store.append_assistant(
                 session,
@@ -268,7 +280,7 @@ class ChatbotService:
                 bundle=None,
                 context=_context_info(session, primary_display_name, secondary_display_name, market_display_name),
                 suggestions=[],
-                warnings=[str(exc)],
+                warnings=[f"Server error (reference {ref})."],
             )
 
         # 4. Classify the question with follow-up-aware state.
@@ -322,6 +334,8 @@ class ChatbotService:
             business_domain=ctx.business_domain,
             business_subcategory=ctx.business_subcategory,
             domain_analysis=ctx.domain_analysis,
+            question=message,
+            dataset_id=session.dataset_id,
         )
 
         # 8. Update session slot memory + record the assistant message.
