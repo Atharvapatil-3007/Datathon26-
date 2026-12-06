@@ -363,10 +363,24 @@ def test_s1_plans_say_when_they_are_not_enough(client):
 def test_s2_one_plan_per_problem(client):
     plans = _plans(client)
     leaders = [i for i in plans["issues"] if not i["duplicate_of"]]
-    groups = [(i["kpi"]["id"], tuple(sorted(o["id"] for o in i["options"]))) for i in leaders]
-    assert len(groups) == len(set(groups))            # no two visible plans offer the same fix
-    margin_plans = [i for i in leaders if i["kpi"]["id"] == "net_margin"]
-    assert len(margin_plans) == 1                     # was 5 copies of the same three options
+    groups = [(i["source"], i["kpi"]["id"], tuple(sorted(o["id"] for o in i["options"]))) for i in leaders]
+    assert len(groups) == len(set(groups))            # no two plans on one tab offer the same fix
+    for source in ("weakness", "risk"):
+        margin_plans = [i for i in leaders if i["kpi"]["id"] == "net_margin" and i["source"] == source]
+        assert len(margin_plans) <= 1                 # was 5 copies of the same three options
+
+
+def test_s2_every_tab_with_issues_shows_at_least_one(client):
+    """Weaknesses must not all be hidden as duplicates of risks (empty tab bug)."""
+    plans = _plans(client)
+    by_id = {i["id"]: i for i in plans["issues"]}
+    for source in ("weakness", "risk"):
+        mine = [i for i in plans["issues"] if i["source"] == source]
+        if mine:
+            assert any(not i["duplicate_of"] for i in mine)
+        for i in mine:
+            if i["duplicate_of"]:
+                assert by_id[i["duplicate_of"]]["source"] == source
 
 
 def test_s3_no_receivables_options_without_receivables_data(client):

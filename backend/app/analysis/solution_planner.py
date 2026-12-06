@@ -1278,9 +1278,12 @@ def build_solution_plans(analysis: Dict[str, Any]) -> Dict[str, Any]:
     # Several weaknesses / risks often describe one problem ("net loss",
     # "negative margin", "grade F"...). Keep the first as the plan and mark
     # the rest as duplicates so the same three options aren't shown five times.
-    leaders: Dict[Tuple[str, Tuple[str, ...]], str] = {}
+    # Grouping stays within one source: weaknesses and risks are shown on
+    # separate tabs, and a weakness hidden behind a risk would leave the
+    # Weaknesses tab empty.
+    leaders: Dict[Tuple[str, str, Tuple[str, ...]], str] = {}
     for it in issues:
-        group = (it["kpi"]["id"], tuple(sorted(o["id"] for o in it["options"])))
+        group = (it["source"], it["kpi"]["id"], tuple(sorted(o["id"] for o in it["options"])))
         if it["duplicate_of"] is None and group in leaders:
             it["duplicate_of"] = leaders[group]
         leaders.setdefault(group, it["id"])

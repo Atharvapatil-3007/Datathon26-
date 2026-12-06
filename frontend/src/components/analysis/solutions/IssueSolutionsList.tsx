@@ -24,7 +24,10 @@ export function IssueSolutionsList({ result, source, empty }: Props) {
 
   const { issues, duplicates } = useMemo(() => {
     const all = (plans?.issues ?? []).filter((i) => i.source === source);
-    return { issues: all.filter((i) => !i.duplicate_of), duplicates: all.filter((i) => i.duplicate_of).length };
+    // A duplicate is hidden only when the item it repeats is on this same tab.
+    const ids = new Set(all.map((i) => i.id));
+    const hidden = (i: SolutionIssue) => !!i.duplicate_of && ids.has(i.duplicate_of);
+    return { issues: all.filter((i) => !hidden(i)), duplicates: all.filter(hidden).length };
   }, [plans, source]);
 
   const rawCount = source === "weakness" ? result.weaknesses.length : result.risks.length;
@@ -39,7 +42,7 @@ export function IssueSolutionsList({ result, source, empty }: Props) {
   return (
     <div className="space-y-6">
       <p className="text-sm text-ink-muted">
-        Each {source === "risk" ? "risk" : "weakness"} comes with <span className="text-ink">3 ways to fix it</span>, simulated on your own
+        Each {source === "risk" ? "risk" : "weakness"} comes with <span className="text-ink">up to 3 ways to fix it</span>, simulated on your own
         numbers and compared side by side. Open one to see the options, charts and the recommended choice.
       </p>
 
