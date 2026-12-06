@@ -49,6 +49,8 @@ class DomainExtraction:
     validation_warnings: List[str] = field(default_factory=list)
     entity_column: Optional[str] = None
     entity_rows: List[Dict[str, Any]] = field(default_factory=list)
+    #: Last-12-month profit / average equity, for ROI on an equity base.
+    annual_return_on_equity: Optional[float] = None
 
 
 def extract_domain_metrics(
@@ -138,7 +140,16 @@ def extract_domain_metrics(
         domain_def=domain_def,
     )
 
+    annual_roe = None
+    try:
+        from app.analysis.domains.common import annual_ratio
+
+        annual_roe = annual_ratio(df, field_to_col, "net_profit", "equity")
+    except Exception:  # noqa: BLE001 — totals still work without it
+        annual_roe = None
+
     return DomainExtraction(
+        annual_return_on_equity=annual_roe,
         domain=domain_def.domain_id,
         mapping=mapping,
         values=values,

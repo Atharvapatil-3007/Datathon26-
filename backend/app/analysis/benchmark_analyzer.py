@@ -29,7 +29,7 @@ from app.analysis.insight_engine import generate_benchmark_insights
 from app.analysis.metric_extractor import extract_metrics
 from app.analysis.metric_registry import get_definition
 from app.analysis.ratio_engine import compute_ratios
-from app.analysis.forecasting_engine import build_entity_forecasts
+from app.analysis.forecasting_engine import build_entity_forecasts, forecast_columns
 from app.analysis.dataset_loader import data_load_warnings
 from app.analysis.sanity_checks import balance_sheet_checks
 from app.analysis.types import (
@@ -242,9 +242,9 @@ def run_benchmark_analysis(
         else []
     )
 
-    a_ratios = compute_ratios(a_extract.value_map)
-    b_ratios = compute_ratios(b_extract.value_map)
-    m_ratios = compute_ratios(m_extract.value_map) if m_extract else []
+    a_ratios = compute_ratios(a_extract.value_map, a_extract.annual)
+    b_ratios = compute_ratios(b_extract.value_map, b_extract.annual)
+    m_ratios = compute_ratios(m_extract.value_map, m_extract.annual) if m_extract else []
 
     # Combine base + ratio value maps for comparison lookups.
     a_combined = _combined_value_map(a_extract.value_map, a_ratios)
@@ -356,8 +356,8 @@ def run_benchmark_analysis(
         )
 
     forecasting = {
-        "primary": build_entity_forecasts(a_df, _find_date_column(a_profile)),
-        "competitor": build_entity_forecasts(b_df, _find_date_column(b_profile)),
+        "primary": build_entity_forecasts(a_df, _find_date_column(a_profile), columns=forecast_columns(a_extract)),
+        "competitor": build_entity_forecasts(b_df, _find_date_column(b_profile), columns=forecast_columns(b_extract)),
         "scope": "separate company forecasts for competitive comparison",
         "status": "estimated",
     }

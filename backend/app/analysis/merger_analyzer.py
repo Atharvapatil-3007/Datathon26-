@@ -39,7 +39,7 @@ from app.analysis.insight_engine import generate_merger_insights
 from app.analysis.metric_extractor import ExtractionResult, extract_metrics
 from app.analysis.metric_registry import get_definition
 from app.analysis.ratio_engine import compute_ratios
-from app.analysis.forecasting_engine import build_entity_forecasts
+from app.analysis.forecasting_engine import build_entity_forecasts, forecast_columns
 from app.analysis.dataset_loader import data_load_warnings
 from app.analysis.sanity_checks import balance_sheet_checks
 from app.analysis.types import (
@@ -191,8 +191,8 @@ def run_merger_analysis(
     a_metrics_base = merge_domain_labeled_metrics(a_extract, a_domain_res)
     b_metrics_base = merge_domain_labeled_metrics(b_extract, b_domain_res)
 
-    a_ratios = compute_ratios(a_extract.value_map)
-    b_ratios = compute_ratios(b_extract.value_map)
+    a_ratios = compute_ratios(a_extract.value_map, a_extract.annual)
+    b_ratios = compute_ratios(b_extract.value_map, b_extract.annual)
 
     # --- Compatibility check -------------------------------------------------
     warnings = _check_compatibility(a_extract, b_extract, a_row, b_row, deal_type)
@@ -346,10 +346,12 @@ def run_merger_analysis(
         "primary": build_entity_forecasts(
             a_df,
             _find_date_column(a_profile),
+            columns=forecast_columns(a_extract),
         ),
         "secondary": build_entity_forecasts(
             b_df,
             _find_date_column(b_profile),
+            columns=forecast_columns(b_extract),
         ),
         "scope": "standalone company forecasts",
         "merger_adjusted": "Not produced because synergy value, integration cost, and purchase terms are not available.",

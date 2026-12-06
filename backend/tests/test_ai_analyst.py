@@ -265,3 +265,51 @@ def test_explain_requires_a_dataset_reference(client: TestClient) -> None:
     resp = client.post("/api/v1/ai/explain", json={"analysis": {"mode": "self_analysis"}})
     assert resp.status_code == 422
     assert resp.json()["error"]["code"] == "AI_NO_DATASET"
+
+
+# ---------------------------------------------------------------------------
+# Accuracy audit G1 / G4 / G6
+# ---------------------------------------------------------------------------
+def test_g1_wording_must_match_the_real_change() -> None:
+    from app.ai_analyst.facts import check_multiplier_claims, growth_ratios
+
+    growth = growth_ratios(_analysis())        # revenue 400 -> 600, x1.5
+    assert growth == {"revenue": pytest.approx(1.5)}
+    bad = check_multiplier_claims(["The company has doubled revenue in two months."], growth)
+    assert bad and "x1.50" in bad[0]
+    assert check_multiplier_claims(["Revenue rose 50%."], growth) == []
+    assert check_multiplier_claims(["Profit tripled."], growth) == []   # no profit series: can't judge
+
+
+def test_g1_g4_g6_briefing_post_checks(monkeypatch) -> None:
+    analysis = {**_analysis(), "survival": {"cash": 5000.0, "monthly_burn": 111000.0, "runway_months": 0.04,
+                                             "negative_equity": True, "equity": -305000.0}}
+    report = {
+        **REPORT,
+        "executive_summary": "The company doubled revenue but is losing money.",
+        "needs_attention": [
+            {"point": "Losses", "evidence": "-5%", "why_it_matters": "Burns cash", "severity": "high"},
+            {"point": "Negative equity", "evidence": "-305K", "why_it_matters": "Insolvent", "severity": "medium"},
+        ],
+    }
+    seen: List[Dict[str, Any]] = []
+    _mock_groq(monkeypatch, [UNDERSTANDING, report], seen)
+    out = agents.explain_analysis(analysis, [("Primary", _row(), _df())])
+
+    first = out["report"]["needs_attention"][0]
+    assert first["point"] == "Negative equity" and first["severity"] == "high"       # G4
+    g = out["meta"]["grounding"]
+    assert g["grounded"] is False and any("doubled revenue" in w for w in g["wording_issues"])  # G1
+    assert out["meta"]["analyst_model"] == "openai/gpt-oss-120b"                      # G6
+    assert out["meta"]["analyst_fallback"] is False
+    analyst_prompt = next(b for b in seen if "onboarding" not in b["messages"][0]["content"])
+    assert "Cash runway: 0.04 months" in analyst_prompt["messages"][1]["content"]
+
+
+def test_broken_model_array_fragments_are_not_shown_as_points():
+    from app.ai_analyst.agents import _normalise_report
+
+    report = _normalise_report({
+        "working_well": ["Strong profitability", "{", "point", ":", "Robust liquidity", "evidence"],
+    })
+    assert [w["point"] for w in report["working_well"]] == ["Strong profitability", "Robust liquidity"]

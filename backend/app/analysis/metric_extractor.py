@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import math
 import pandas as pd
 
+from app.analysis.annualize import AnnualBasis, annual_basis
 from app.analysis.metric_registry import METRIC_REGISTRY, base_metrics, get_definition
 from app.analysis.periods import safe_to_datetime
 from app.analysis.semantic_matcher import ColumnMatch, match_columns, pick_best
@@ -50,6 +51,8 @@ class ExtractionResult:
     period_end: Optional[str] = None
     detected_shape: str = "unknown"  # "transactional" | "periodic" | "single_period" | "unknown"
     warnings: List[str] = field(default_factory=list)
+    #: Last-12-month flows and average balances for return / turnover ratios.
+    annual: Optional[AnnualBasis] = None
 
 
 # ---------------------------------------------------------------------------
@@ -116,6 +119,14 @@ def extract_metrics(
         result.metrics.append(metric)
         if metric.value is not None and metric.status != MetricStatus.UNAVAILABLE:
             result.value_map[metric_id] = float(metric.value)
+
+    if df is not None and date_cols:
+        try:
+            result.annual = annual_basis(
+                df, date_cols[0].get("name"), {mid: m.column for mid, m in picks.items()}
+            )
+        except Exception:  # noqa: BLE001 — the plain totals still work without it
+            result.annual = None
 
     # Sort by category first (income statement -> balance sheet -> banking -> ratios)
     # so the UI shows the most-important-first.

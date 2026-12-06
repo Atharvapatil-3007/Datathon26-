@@ -8,7 +8,7 @@ import pandas as pd
 
 from app.analysis.domain_registry import BusinessDomain
 from app.analysis.domains.base import DomainAnalysisResult
-from app.analysis.domains.common import compute_revenue_growth, finalize_domain_result
+from app.analysis.domains.common import compute_revenue_growth, finalize_domain_result, annual_ratio
 from app.analysis.evidence_generator import make_evidence
 from app.analysis.financial_calculator import safe_div, safe_float, safe_pct
 from app.analysis.metric_engine import extract_domain_metrics
@@ -45,7 +45,9 @@ class RetailAnalyzer:
 
         sales_growth = compute_revenue_growth(df, extraction.mapping.field_to_column)
         inv = safe_float(v.get("inventory"))
-        inv_turnover = safe_div(cogs, inv) if (cogs is not None and inv and inv > 0) else None
+        inv_turnover = annual_ratio(df, extraction.mapping.field_to_column, "cogs", "inventory")
+        if inv_turnover is None:
+            inv_turnover = safe_div(cogs, inv) if (cogs is not None and inv and inv > 0) else None
         stock_age = safe_float(v.get("stock_age_days"))
         if stock_age is None and inv_turnover and inv_turnover > 0:
             stock_age = 365.0 / inv_turnover
@@ -59,7 +61,7 @@ class RetailAnalyzer:
             make_evidence(metric_id="sales_growth_pct", metric_name="Sales Growth", value=sales_growth, unit="percent",
                           formula="((Latest Sales - Earliest Sales) / |Earliest Sales|) * 100", reporting_period=period, status=MetricStatus.CALCULATED),
             make_evidence(metric_id="inventory_turnover", metric_name="Inventory Turnover", value=inv_turnover, unit="ratio",
-                          formula="COGS / Inventory", reporting_period=period, status=MetricStatus.CALCULATED),
+                          formula="COGS (last 12 months) / Average Inventory", reporting_period=period, status=MetricStatus.CALCULATED),
             make_evidence(metric_id="stock_age_days", metric_name="Stock Ageing / Days Inventory", value=stock_age, unit="days",
                           formula="Reported Stock Age or 365 / Inventory Turnover", reporting_period=period,
                           status=MetricStatus.REPORTED if "stock_age_days" in v else MetricStatus.CALCULATED),

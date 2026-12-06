@@ -87,7 +87,10 @@ def test_plans_cover_every_issue_sorted_with_recommendation() -> None:
     assert dup["duplicate_of"] == "weakness-0"
 
     for issue in issues:
-        assert len(issue["options"]) == 3
+        # Three options, minus any that need data the analysis doesn't have
+        # (no receivables here, so "collect receivables" is dropped).
+        assert 2 <= len(issue["options"]) <= 3
+        assert "collect" not in {o["id"] for o in issue["options"]}
         assert issue["recommended"] in {o["id"] for o in issue["options"]}
         assert issue["recommendation"]["why"]
         assert issue["explanation"]["what"]

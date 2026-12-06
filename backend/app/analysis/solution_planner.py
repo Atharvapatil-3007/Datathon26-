@@ -31,6 +31,7 @@ DISCLAIMER = (
 
 _SCORE = {"low": 85, "medium": 60, "high": 35}
 _SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
+_SURVIVAL_CATEGORIES = ("runway", "solvency")
 
 
 # ---------------------------------------------------------------------------
@@ -53,6 +54,11 @@ class Baseline:
     debt: Optional[float]
     equity: Optional[float]
     has_cogs: bool
+    cash: Optional[float] = None
+    monthly_burn: Optional[float] = None  # > 0 = burning cash each month
+    liabilities: Optional[float] = None
+    has_receivables: bool = False
+    has_inventory: bool = False
     notes: List[str] = field(default_factory=list)
 
     @property
@@ -70,16 +76,44 @@ class Baseline:
         return self.current_assets / self.current_liabilities
 
     @property
+    def leverage_debt(self) -> Optional[float]:
+        """Debt, or total liabilities when no separate debt figure is reported."""
+        return self.debt if self.debt is not None else self.liabilities
+
+    @property
     def debt_to_equity(self) -> Optional[float]:
-        if self.debt is None or not self.equity or self.equity <= 0:
+        if self.leverage_debt is None or not self.equity or self.equity <= 0:
             return None
-        return self.debt / self.equity
+        return self.leverage_debt / self.equity
 
     @property
     def interest_coverage(self) -> Optional[float]:
         if self.ebit is None or self.interest <= 0:
             return None
         return self.ebit / self.interest
+
+    @property
+    def runway_months(self) -> Optional[float]:
+        return _runway(self.cash, self.monthly_burn)
+
+    @property
+    def equity_12m(self) -> Optional[float]:
+        """Equity a year from now if nothing changes (losses reduce it)."""
+        if self.equity is None:
+            return None
+        return self.equity + (self.net_profit if self.months else 0.0)
+
+
+#: Runway reported when the business stops burning cash.
+RUNWAY_CAP_MONTHS = 60.0
+
+
+def _runway(cash: Optional[float], burn: Optional[float]) -> Optional[float]:
+    if cash is None or burn is None:
+        return None
+    if burn <= 0:
+        return RUNWAY_CAP_MONTHS
+    return min(RUNWAY_CAP_MONTHS, max(cash, 0.0) / burn)
 
 
 def _num(v: Any) -> Optional[float]:
@@ -141,6 +175,11 @@ def build_baseline(analysis: Dict[str, Any]) -> Baseline:
     if ebit is None:
         ebit = net_profit + interest + (flow("tax") or 0.0)
 
+    survival = analysis.get("survival") or {}
+    monthly_burn = _num(survival.get("monthly_burn"))
+    if monthly_burn is None and months:
+        monthly_burn = -net_profit / 12
+
     notes = []
     if not has_cogs:
         notes.append("Direct costs were not reported; about 55% of costs are assumed to vary with sales.")
@@ -160,6 +199,11 @@ def build_baseline(analysis: Dict[str, Any]) -> Baseline:
         debt=v.get("debt"),
         equity=v.get("equity"),
         has_cogs=has_cogs,
+        cash=v.get("cash"),
+        monthly_burn=monthly_burn,
+        liabilities=v.get("liabilities"),
+        has_receivables="receivables" in v,
+        has_inventory="inventory" in v,
         notes=notes,
     )
 
@@ -185,18 +229,22 @@ class Levers:
     ca_add: float = 0.0         # new current assets, as a share of current liabilities
     upfront_pct: float = 0.0    # one-off cost as % of annual revenue
     ramp_months: int = 3        # months until the full effect is reached
+    funding_months: float = 0.0  # new cash equal to N months of the current burn
+    funding_rate: float = 0.0   # annual interest on that funding (0 for equity)
+    funding_equity: bool = False  # the funding is owners' capital, not a loan
+    convert_debt: float = 0.0   # share of debt (or liabilities) converted to equity
 
     def merged(self, other: "Levers") -> "Levers":
         out = Levers()
         for name in self.__dataclass_fields__:
             a, b = getattr(self, name), getattr(other, name)
-            if name == "equity_funded":
+            if name in ("equity_funded", "funding_equity"):
                 setattr(out, name, a or b)
             elif name == "ramp_months":
                 setattr(out, name, max(a, b))
             elif name in ("price", "volume", "var_cost", "fixed_cost", "interest"):
                 setattr(out, name, (1 + a) * (1 + b) - 1)
-            elif name in ("debt_cut", "capex_cut", "cl_reduce"):
+            elif name in ("debt_cut", "capex_cut", "cl_reduce", "convert_debt"):
                 setattr(out, name, 1 - (1 - a) * (1 - b))
             else:
                 setattr(out, name, a + b)
@@ -215,6 +263,10 @@ def simulate(b: Baseline, lv: Levers) -> Dict[str, Any]:
     one_off_cash = collected + stock_cash - discount_cost - (collected + stock_cash) * lv.release_fee
     fee_cost = (collected + stock_cash) * lv.release_fee
 
+    funding = (b.monthly_burn or 0.0) * lv.funding_months if (b.monthly_burn or 0) > 0 else 0.0
+    converted = (b.debt if b.debt is not None else (b.liabilities or 0.0)) * lv.convert_debt
+    int1 = int1 * (1 - lv.convert_debt) + funding * lv.funding_rate
+
     operating_delta = (r1 - b.revenue) - (var1 - b.var_cost) - (fixed1 - b.fixed_cost)
     profit_delta = operating_delta - (int1 - b.interest) - discount_cost - fee_cost
     np1 = b.net_profit + profit_delta
@@ -232,13 +284,21 @@ def simulate(b: Baseline, lv: Levers) -> Dict[str, Any]:
         cr1 = ca / cl if cl > 0 else None
 
     de1 = None
-    if b.debt is not None and b.equity and b.equity > 0:
-        repaid = b.debt * lv.debt_cut
+    lev = b.leverage_debt
+    if lev is not None and b.equity and b.equity > 0:
+        repaid = lev * lv.debt_cut
         equity = b.equity + (repaid if lv.equity_funded else 0.0)
-        de1 = (b.debt - repaid) / equity if equity > 0 else None
+        de1 = (lev - repaid) / equity if equity > 0 else None
 
     ebit1 = b.ebit + operating_delta if b.ebit is not None else None
     ic1 = ebit1 / int1 if ebit1 is not None and int1 > 0 else None
+
+    runway1 = None
+    if b.cash is not None and b.monthly_burn is not None:
+        runway1 = _runway(b.cash + one_off_cash + capex_saved - upfront + funding, b.monthly_burn - profit_delta / 12)
+    equity12 = None
+    if b.equity is not None:
+        equity12 = b.equity + (np1 if b.months else 0.0) + (funding if lv.funding_equity else 0.0) + converted
 
     return {
         "revenue": r1,
@@ -253,6 +313,9 @@ def simulate(b: Baseline, lv: Levers) -> Dict[str, Any]:
         "current_ratio": cr1,
         "debt_to_equity": de1,
         "interest_coverage": ic1,
+        "new_funding": funding,
+        "runway_months": runway1,
+        "equity_12m": equity12,
     }
 
 
@@ -269,6 +332,9 @@ def baseline_kpis(b: Baseline) -> Dict[str, Optional[float]]:
         "current_ratio": b.current_ratio,
         "debt_to_equity": b.debt_to_equity,
         "interest_coverage": b.interest_coverage,
+        "new_funding": 0.0,
+        "runway_months": b.runway_months,
+        "equity_12m": b.equity_12m,
     }
 
 
@@ -366,6 +432,54 @@ PROFIT_OPTIONS = [
        ["Direct cost per unit falls 5%", "One-off cost ≈0.6% of sales for process work"],
        Levers(var_cost=-0.05, upfront_pct=0.6, ramp_months=6), "high", "medium", "low",
        "Takes longer and needs operational discipline to stick."),
+]
+
+RUNWAY_OPTIONS = [
+    _o("bridge_loan", "Bridge loan or overdraft (6 months of burn)",
+       "Borrow enough to cover six months of losses while the fixes take effect.",
+       ["Prepare a 13-week cash forecast and a recovery plan", "Approach your bank and alternative lenders this week",
+        "Agree covenants you can realistically meet"],
+       ["New loan = 6 months of the current burn", "Interest about 12% a year"],
+       Levers(funding_months=6, funding_rate=0.12, ramp_months=1), "medium", "medium", "medium",
+       "Adds debt and interest; it buys time but fixes nothing on its own."),
+    _o("equity_injection", "Owner or investor capital (12 months of burn)",
+       "Bring in new equity that covers a year of losses and rebuilds the balance sheet.",
+       ["Size the gap: 12 months of burn plus a buffer", "Approach owners, investors or a strategic partner",
+        "Tie the money to a turnaround plan with milestones"],
+       ["New equity = 12 months of the current burn", "No interest cost"],
+       Levers(funding_months=12, funding_equity=True, ramp_months=2), "high", "medium", "low",
+       "Dilutes ownership and can take weeks to close."),
+    _o("cash_freeze", "Freeze spending and clear excess stock",
+       "Stop cash going out the door and turn stock back into cash.",
+       ["Freeze hiring, capex and discretionary spend", "Clear slow-moving stock at a discount",
+        "Cut reorders to match current sales"],
+       ["Overheads −10%", "About 20 days of stock sold at a 15% discount", "Capex deferred 50%"],
+       Levers(fixed_cost=-0.10, inventory_days=20, inventory_discount=0.15, capex_cut=0.5, ramp_months=1),
+       "medium", "low", "medium",
+       "Discounting stock costs margin, and deep cuts can hurt service."),
+]
+
+SOLVENCY_OPTIONS = [
+    _o("equity_injection", "Owner or investor capital (12 months of burn)",
+       "New equity directly restores the balance sheet.",
+       ["Size the gap to positive equity plus a year of losses", "Approach owners, investors or a strategic partner",
+        "Tie the money to a turnaround plan with milestones"],
+       ["New equity = 12 months of the current burn"],
+       Levers(funding_months=12, funding_equity=True, ramp_months=2), "high", "medium", "low",
+       "Dilutes ownership."),
+    _o("debt_swap", "Convert part of the debt into equity",
+       "Lenders swap some of what they're owed for a stake, cutting debt and interest.",
+       ["Take restructuring advice", "Open talks with the largest creditors", "Agree a conversion and a new repayment plan"],
+       ["30% of debt (or liabilities when debt isn't reported) converted to equity", "Interest falls by the same share"],
+       Levers(convert_debt=0.30, ramp_months=4), "high", "medium", "medium",
+       "Needs lender agreement; existing owners are diluted."),
+    _o("turnaround", "Turnaround to break-even",
+       "Combine pricing, direct-cost and overhead actions so losses stop eroding equity.",
+       ["Reprice the lowest-margin lines", "Renegotiate the biggest supplier contracts", "Close or shrink loss-making sites"],
+       ["Prices +4%, volume −2%", "Direct costs −3%", "Overheads −8%"],
+       Levers(price=0.04, volume=-0.02, var_cost=-0.03, fixed_cost=-0.08, upfront_pct=0.5, ramp_months=6),
+       "high", "low", "medium",
+       "Takes months; equity keeps falling until losses stop."),
 ]
 
 LIQUIDITY_OPTIONS = [
@@ -659,6 +773,26 @@ LOSS_UNIT_OPTIONS = [
 
 
 CATEGORIES: Dict[str, CategorySpec] = {
+    "runway": CategorySpec(
+        "runway", "Cash runway",
+        KpiSpec("runway_months", "Cash runway (months)", "months", "higher", 12.0,
+                "A business should hold at least 12 months of cash when it is losing money."),
+        "At the current burn, your cash lasts {value}.",
+        "When cash runs out the business can't pay staff, suppliers or lenders, however good the long-term plan.",
+        ["Sustained losses", "Cash tied up in stock or receivables", "Debt repayments"],
+        "The business runs out of cash and may have to stop trading.",
+        ["Cash balance weekly", "13-week cash forecast", "Monthly burn"],
+        RUNWAY_OPTIONS),
+    "solvency": CategorySpec(
+        "solvency", "Balance-sheet solvency",
+        KpiSpec("equity_12m", "Equity in 12 months", "currency", "higher", 0.0,
+                "Equity should be positive: assets must exceed liabilities."),
+        "If nothing changes, equity in 12 months will be {value}.",
+        "Negative equity means the business owes more than it owns; lenders can call loans and directors face legal duties.",
+        ["Accumulated losses", "Debt-funded growth", "Asset write-downs"],
+        "Creditors lose confidence, credit lines close, and insolvency proceedings become a risk.",
+        ["Equity each month", "Liabilities vs assets", "Lender covenants"],
+        SOLVENCY_OPTIONS),
     "profitability": CategorySpec(
         "profitability", "Profitability", MARGIN_KPI,
         "Your net margin is {value}. Out of every 100 of sales, that's how much is left as profit after all costs.",
@@ -800,6 +934,8 @@ CATEGORIES: Dict[str, CategorySpec] = {
 
 # Order matters: the most specific patterns first.
 _CLASSIFIERS: List[Tuple[str, re.Pattern[str]]] = [
+    ("runway", re.compile(r"cash runway|run out of cash", re.I)),
+    ("solvency", re.compile(r"negative equity|insolven|liabilities exceed assets", re.I)),
     ("loss_units", re.compile(r"loss-making (project|segment|unit)|loss-making project", re.I)),
     ("cost_overrun", re.compile(r"overrun|over budget", re.I)),
     ("receivables", re.compile(r"receivable|collection|realiz|realis", re.I)),
@@ -845,6 +981,10 @@ def weakness_severity(text: str, category: str) -> str:
         return "high" if re.search(r"grade\s*[ef]\b", t) else "medium"
     if category == "revenue_decline":
         return "high" if n is not None and n <= -10 else "medium"
+    if category == "runway":
+        return "high" if re.search(r"less than one month|about [0-5]\.\d months", t) else "medium"
+    if category == "solvency":
+        return "high"
     if category in ("loss_units", "cash_burn", "liquidity"):
         return "high"
     return "medium"
@@ -874,6 +1014,12 @@ def _fmt_kpi(value: Optional[float], unit: str) -> str:
         return f"{value:.1f}%"
     if unit == "ratio":
         return f"{value:.2f}x"
+    if unit == "months":
+        if value >= RUNWAY_CAP_MONTHS:
+            return "more than 5 years (no longer burning cash)"
+        if value < 1:
+            return f"{value * 30.4:.0f} days"
+        return f"{value:.1f} months"
     return _fmt_money(value)
 
 
@@ -911,6 +1057,27 @@ def _kpi_value(kpi: KpiSpec, values: Dict[str, Any]) -> Optional[float]:
     return None if v is None else float(v)
 
 
+def _missing_data(opt: OptionSpec, b: Baseline) -> Optional[str]:
+    """What the option relies on that isn't in the data, if anything."""
+    if opt.levers.collect_days > 0 and not b.has_receivables:
+        return "receivables"
+    if opt.levers.inventory_days > 0 and not b.has_inventory:
+        return "inventory"
+    return None
+
+
+def _supported_options(spec_options: List[OptionSpec], b: Baseline) -> Tuple[List[OptionSpec], List[str]]:
+    """Drop options built on data the business didn't report (keep at least two)."""
+    supported = [o for o in spec_options if _missing_data(o, b) is None]
+    if len(supported) >= 2:
+        return supported, []
+    caveats = sorted({m for o in spec_options if (m := _missing_data(o, b))})
+    return list(spec_options), [
+        f"Your data has no {m} figure, so options that release cash from {m} rest on assumptions — check them first."
+        for m in caveats
+    ]
+
+
 def plan_issue(
     *,
     issue_id: str,
@@ -931,8 +1098,9 @@ def plan_issue(
         base_kpi = baseline.ocf
 
     weights = _weights(severity)
+    spec_options, data_caveats = _supported_options(spec.options, baseline)
     options: List[Dict[str, Any]] = []
-    for opt in spec.options:
+    for opt in spec_options:
         sim = simulate(baseline, opt.levers)
         if kpi.id in ("free_cash_flow", "operating_cash_flow") and base_kpi is not None:
             new_kpi: Optional[float] = base_kpi + sim["first_year_cash"]
@@ -968,7 +1136,7 @@ def plan_issue(
 
     combined = None
     if runner is not None:
-        lv = next(o.levers for o in spec.options if o.key == best["id"]).merged(next(o.levers for o in spec.options if o.key == runner["id"]))
+        lv = next(o.levers for o in spec_options if o.key == best["id"]).merged(next(o.levers for o in spec_options if o.key == runner["id"]))
         sim = simulate(baseline, lv)
         new_kpi = base_kpi + sim["first_year_cash"] if kpi.id in ("free_cash_flow", "operating_cash_flow") and base_kpi is not None else _kpi_value(kpi, sim)
         points, payback = timeline(baseline, lv, sim)
@@ -982,6 +1150,9 @@ def plan_issue(
         }
 
     why = _recommendation_reason(best, kpi, base_kpi, baseline)
+    outlook = _plan_outlook(kpi, best, combined, baseline)
+    if outlook["message"]:
+        why = f"{why} {outlook['message']}"
     return {
         "id": issue_id,
         "source": source,
@@ -1015,7 +1186,34 @@ def plan_issue(
             "pair_with": runner["id"] if runner else None,
         },
         "combined": combined,
+        "outlook": outlook,
+        "data_caveats": data_caveats,
     }
+
+
+def _plan_outlook(kpi: KpiSpec, best: Dict[str, Any], combined: Optional[Dict[str, Any]], b: Baseline) -> Dict[str, Any]:
+    """Say plainly whether the best combination reaches a healthy level."""
+    plan = combined or best
+    after = plan.get("kpi_after")
+    reaches: Optional[bool] = None
+    if kpi.healthy is not None and after is not None:
+        reaches = after >= kpi.healthy if kpi.direction == "higher" else after <= kpi.healthy
+    profit_after = (plan.get("projected") or {}).get("net_profit")
+    still_loss = profit_after is not None and profit_after < 0 and kpi.id in ("net_margin", "equity_12m", "runway_months")
+
+    message = ""
+    label = "Combined, these options" if combined else "This option"
+    if still_loss:
+        message = (
+            f"{label} still leave a loss of about {_fmt_money(-profit_after)} {b.basis}, so they won't fix the "
+            "problem on their own: a deeper restructuring, new funding or both are needed."
+        )
+    elif reaches is False:
+        message = (
+            f"{label} take {kpi.label.lower()} to about {_fmt_kpi(after, kpi.unit)}, still short of the healthy "
+            f"level ({_fmt_kpi(kpi.healthy, kpi.unit)}); plan further steps."
+        )
+    return {"reaches_healthy": reaches, "kpi_after_plan": after, "still_loss_making": still_loss, "message": message}
 
 
 def _recommendation_reason(best: Dict[str, Any], kpi: KpiSpec, base_kpi: Optional[float], b: Baseline) -> str:
@@ -1071,7 +1269,21 @@ def build_solution_plans(analysis: Dict[str, Any]) -> Dict[str, Any]:
             severity=severity, category=classify(f"{title} {desc}"), baseline=baseline,
         ))
 
-    issues.sort(key=lambda it: (_SEVERITY_RANK.get(it["severity"], 1), it["source"] != "risk"))
+    # Survival issues first: no other fix matters if the cash runs out.
+    issues.sort(key=lambda it: (
+        _SEVERITY_RANK.get(it["severity"], 1),
+        it["category"] not in _SURVIVAL_CATEGORIES,
+        it["source"] != "risk",
+    ))
+    # Several weaknesses / risks often describe one problem ("net loss",
+    # "negative margin", "grade F"...). Keep the first as the plan and mark
+    # the rest as duplicates so the same three options aren't shown five times.
+    leaders: Dict[Tuple[str, Tuple[str, ...]], str] = {}
+    for it in issues:
+        group = (it["kpi"]["id"], tuple(sorted(o["id"] for o in it["options"])))
+        if it["duplicate_of"] is None and group in leaders:
+            it["duplicate_of"] = leaders[group]
+        leaders.setdefault(group, it["id"])
     return {
         "basis": baseline.basis,
         "months": baseline.months,

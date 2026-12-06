@@ -21,6 +21,8 @@ Every number in the agents' output is checked against the fact sheet
 
 from __future__ import annotations
 
+import re
+
 import hashlib
 import json
 import threading
@@ -33,7 +35,14 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import pandas as pd
 
 from app.ai_analyst import groq_client
-from app.ai_analyst.facts import NumberIndex, build_fact_sheet, check_grounding, iter_strings
+from app.ai_analyst.facts import (
+    NumberIndex,
+    build_fact_sheet,
+    check_grounding,
+    check_multiplier_claims,
+    growth_ratios,
+    iter_strings,
+)
 from app.config.settings import get_settings
 from app.utils.logging import get_logger
 
@@ -51,6 +60,9 @@ _GROUND_RULES = """Ground rules (strict):
 - Write for a business owner, not a data scientist: plain English, short sentences, no jargon without a one-line explanation.
 - Explain the "so what": why a number matters for the business, not just what it is.
 - Never present scenarios or estimates as certain; never give guaranteed investment returns.
+- Describe changes with the figures given (e.g. "+57.7%"); only say "doubled", "tripled" or "halved" when the change shown supports it.
+- Survival comes first: negative equity, or a cash runway under 6 months, is always "high" severity and the first item in needs_attention and actions.
+- A ratio that looks good can hide a problem (e.g. fast inventory turnover while stock is piling up and sales fall): check it against the trends before praising it.
 - Output a single JSON object exactly matching the requested schema. No markdown, no extra keys."""
 
 
@@ -263,11 +275,15 @@ def explain_analysis(
             understanding = known
             used_models = {reply2.model}
     report = _normalise_report(report)
+    _enforce_survival_severity(report, analysis.get("survival") or {})
 
-    grounding = check_grounding(
-        list(iter_strings(report)) + list(iter_strings(understanding)),
-        index,
-    )
+    texts = list(iter_strings(report)) + list(iter_strings(understanding))
+    grounding = check_grounding(texts, index)
+    wording = check_multiplier_claims(texts, growth_ratios(analysis))
+    if wording:
+        grounding["unverified"] = (grounding["unverified"] + wording)[:12]
+        grounding["grounded"] = False
+    grounding["wording_issues"] = wording
     result = {
         "mode": mode,
         "understanding": understanding,
@@ -275,6 +291,10 @@ def explain_analysis(
         "meta": {
             "provider": "groq",
             "models": sorted(used_models),
+            # Which model wrote the briefing itself; a fallback means the
+            # preferred model was unavailable (rate limit / capacity).
+            "analyst_model": reply2.model,
+            "analyst_fallback": reply2.model != settings.groq_models[0],
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "duration_ms": int((time.perf_counter() - started) * 1000),
             "grounding": grounding,
@@ -290,6 +310,22 @@ def explain_analysis(
         unverified=len(grounding["unverified"]),
     )
     return result
+
+
+_SURVIVAL_WORDS = re.compile(r"negative equity|insolv|liabilities exceed|runway|run out of cash|cash crunch|cash shortfall", re.I)
+
+
+def _enforce_survival_severity(report: Dict[str, Any], survival: Dict[str, Any]) -> None:
+    """Survival problems are high severity and come first, whatever the model said."""
+    runway = survival.get("runway_months")
+    critical = bool(survival.get("negative_equity")) or (runway is not None and runway < 6)
+    if not critical:
+        return
+    items = report.get("needs_attention") or []
+    for it in items:
+        if _SURVIVAL_WORDS.search(f"{it.get('point', '')} {it.get('evidence', '')}"):
+            it["severity"] = "high"
+    items.sort(key=lambda it: not _SURVIVAL_WORDS.search(f"{it.get('point', '')} {it.get('evidence', '')}"))
 
 
 def explain_chat_answer(
@@ -369,6 +405,18 @@ def _as_str(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _is_json_debris(text: str, fields: Sequence[str]) -> bool:
+    """A model sometimes emits a broken array like ["Point", "{", "point", ":"].
+
+    Those fragments (bare punctuation, or a field name on its own) are not
+    findings and must not be shown as bullet points.
+    """
+    s = text.strip().strip('"').strip()
+    if len(s) < 3 or not re.search(r"[A-Za-z0-9]", s):
+        return True
+    return s.lower() in {f.lower() for f in fields}
+
+
 _PRIORITIES = {"high", "medium", "low"}
 _VERDICTS = {"strong", "stable", "mixed", "weak", "critical"}
 
@@ -401,7 +449,7 @@ def _normalise_report(raw: Dict[str, Any]) -> Dict[str, Any]:
         for it in _as_list(raw.get(key))[:limit]:
             if isinstance(it, dict):
                 out.append({f: _as_str(it.get(f)) for f in fields})
-            elif isinstance(it, str) and it.strip():
+            elif isinstance(it, str) and not _is_json_debris(it, fields):
                 out.append({fields[0]: it.strip(), **{f: "" for f in fields[1:]}})
         return out
 

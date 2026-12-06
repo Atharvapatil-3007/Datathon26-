@@ -22,6 +22,8 @@ Pipeline:
 
 from __future__ import annotations
 
+import re
+
 import time
 from typing import Any, Dict, List, Optional
 
@@ -31,6 +33,9 @@ from app.analysis.dataset_loader import load_dataset_bundle
 from app.analysis.exceptions import InsufficientDataError
 from app.analysis.health_scorer import HealthInputs, score_health
 from app.analysis.insight_engine import generate_self_insights
+from app.analysis.survival import assess_survival
+from app.analysis.health_scorer import cap_partial_grade
+from app.analysis.forecasting_engine import build_entity_forecasts, forecast_columns
 from app.analysis.metric_extractor import ExtractionResult, extract_metrics
 from app.analysis.ratio_engine import compute_ratios
 from app.analysis.trend_analyzer import analyze_trends
@@ -131,7 +136,7 @@ def run_self_analysis(
     metrics_list = merge_domain_labeled_metrics(extraction, domain_result)
 
     # 3. Compute ratios.
-    ratios = compute_ratios(extraction.value_map)
+    ratios = compute_ratios(extraction.value_map, extraction.annual)
 
     # 4. Trends (needs the raw DataFrame + date column).
     date_column = _find_date_column(profile)
@@ -153,14 +158,17 @@ def run_self_analysis(
         and domain_result.health_score is not None
         and domain_result.health_score.dimensions
     ):
-        health = domain_result.health_score
+        health = cap_partial_grade(domain_result.health_score)
 
     # 6. Insights.
     bundle = generate_self_insights(metrics_list, ratios, trends, health)
 
+    # 6b. Survival check (cash runway, solvency) goes ahead of everything else.
+    survival = assess_survival(extraction.value_map, trends)
+
     # 7. Merge domain-specific risks, strengths, weaknesses, opportunities, recommendations
-    risk_items: List[RiskItem] = []
-    seen_risk_titles = set()
+    risk_items: List[RiskItem] = list(survival.risks)
+    seen_risk_titles = {r.title for r in risk_items}
     if resolved_domain != BusinessDomain.GENERAL_BUSINESS and domain_result.risk_assessment:
         for r in domain_result.risk_assessment.risks:
             if r.title not in seen_risk_titles:
@@ -175,9 +183,10 @@ def run_self_analysis(
     if resolved_domain != BusinessDomain.GENERAL_BUSINESS and domain_result.recommendations:
         domain_recs = [r.to_insight() for r in domain_result.recommendations]
         recs = domain_recs + recs
+    recs = list(survival.recommendations) + recs
 
-    strengths = list(dict.fromkeys(domain_result.strengths + bundle.strengths))
-    weaknesses = list(dict.fromkeys(domain_result.weaknesses + bundle.weaknesses))
+    strengths = _distinct_findings(domain_result.strengths + bundle.strengths)
+    weaknesses = _distinct_findings(survival.weaknesses + domain_result.weaknesses + bundle.weaknesses)
     opportunities = list(dict.fromkeys(domain_result.opportunities + bundle.opportunities))
 
     # 8. Assemble entity snapshot + result.
@@ -221,6 +230,8 @@ def run_self_analysis(
         warnings=all_warnings,
         confidence=_build_confidence(extraction, df, trends),
         domain_analysis=domain_result.to_dict(),
+        survival=survival.to_dict(),
+        forecasting=_self_forecasts(df, date_column, extraction),
     )
 
     log.info(
@@ -239,6 +250,40 @@ def run_self_analysis(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+_FIGURE = re.compile(r"[-+]?\d+(?:\.\d+)?%")
+_THEMES = ("revenue", "sales", "margin", "loss", "profit")
+
+
+def _distinct_findings(items: List[str]) -> List[str]:
+    """Drop exact repeats and items restating the same figure on the same theme."""
+    seen: set = set()
+    out: List[str] = []
+    for text in items:
+        lower = text.lower()
+        figure = _FIGURE.search(text)
+        theme = next((t for t in _THEMES if t in lower), None)
+        key = (figure.group().lstrip("+"), theme) if figure and theme else lower
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(text)
+    return out
+
+
+def _self_forecasts(df, date_column: Optional[str], extraction) -> Dict[str, Any]:
+    """Revenue / profit outlook in 12-month totals (empty without dates)."""
+    if df is None or not date_column:
+        return {}
+    try:
+        per_metric = build_entity_forecasts(df, date_column, columns=forecast_columns(extraction))
+    except Exception as exc:  # noqa: BLE001 — a forecast must never break the analysis
+        log.warning("self_forecast_failed", error=type(exc).__name__)
+        return {}
+    if not per_metric:
+        return {}
+    return {"primary": per_metric, "scope": "company forecast in 12-month totals", "status": "estimated"}
+
+
 def _find_date_column(profile: Dict[str, Any]) -> Optional[str]:
     for c in profile.get("column_profiles") or []:
         if c.get("column_class") in ("date", "datetime"):

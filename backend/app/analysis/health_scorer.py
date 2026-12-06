@@ -82,6 +82,9 @@ def _liquidity(ratios: Dict[MetricId, LabeledMetric]) -> Optional[float]:
 
 
 def _leverage(ratios: Dict[MetricId, LabeledMetric]) -> Optional[float]:
+    de = ratios.get(MetricId.DEBT_TO_EQUITY)
+    if de is not None and de.value is None and any("insolvent" in n for n in de.notes):
+        return 0.0  # negative equity is the worst leverage there is, not "missing"
     if not _has(ratios, MetricId.DEBT_TO_EQUITY):
         return None
     return _inverse_score_range(
@@ -173,12 +176,29 @@ def score_health(
     overall = sum(v * w for _, v, w in scored) / total_w  # type: ignore[operator]
     notes = _generate_notes(dims, ratios_by_id, inputs.trends)
 
-    return HealthScore(
+    return cap_partial_grade(HealthScore(
         overall_score=float(overall),
         grade=_grade(overall),
         dimensions={k: float(v) for k, v in dims.items() if v is not None},
         notes=notes,
-    )
+    ))
+
+
+#: Fewer scored dimensions than this and the grade can't be better than B.
+MIN_DIMENSIONS_FOR_FULL_GRADE = 3
+_PARTIAL_GRADE_CAP = "B"
+
+
+def cap_partial_grade(health: HealthScore, total_dimensions: int = 5) -> HealthScore:
+    """A grade from one or two dimensions shouldn't look like a full A."""
+    scored = len(health.dimensions)
+    if 0 < scored < MIN_DIMENSIONS_FOR_FULL_GRADE and health.grade == "A":
+        health.grade = _PARTIAL_GRADE_CAP
+        health.notes = list(health.notes) + [
+            f"Partial score: only {scored} of {total_dimensions} dimensions could be scored, "
+            f"so the grade is capped at {_PARTIAL_GRADE_CAP} until more data is added."
+        ]
+    return health
 
 
 # ---------------------------------------------------------------------------

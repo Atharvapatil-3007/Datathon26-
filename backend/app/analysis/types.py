@@ -416,6 +416,7 @@ class AnalysisResult:
     confidence: Optional[Confidence] = None
     domain_analysis: Optional[Dict[str, Any]] = None
     forecasting: Dict[str, Any] = field(default_factory=dict)
+    survival: Optional[Dict[str, Any]] = None
     generated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     version: str = PHASE3_VERSION
 
@@ -443,6 +444,7 @@ class AnalysisResult:
             "confidence": self.confidence.to_dict() if self.confidence else None,
             "domain_analysis": self.domain_analysis,
             "forecasting": self.forecasting,
+            "survival": self.survival,
             "metadata": {
                 "version": self.version,
                 "generated_at": self.generated_at.isoformat(),

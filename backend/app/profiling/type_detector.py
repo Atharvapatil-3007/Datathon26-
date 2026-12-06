@@ -52,6 +52,14 @@ _BOOL_NAME = re.compile(
     r"(?:^|[_\-\s])(?:is|has|can|should|will|active|enabled|deleted|flag)(?:_|$)",
     re.IGNORECASE,
 )
+# Names of amounts / counts that must stay numerical even when they repeat.
+_QUANTITY_NAME = re.compile(
+    r"revenue|sales|income|cost|cogs|expense|opex|capex|profit|loss|ebit|margin|asset|liabilit|"
+    r"equity|cash|debt|loan|borrow|interest|tax|inventory|stock|receivable|payable|amount|"
+    r"price|value|balance|salary|wage|payroll|rent|fee|budget|spend|employees|headcount|"
+    r"staff|customers|units|quantity|qty|count|volume|total",
+    re.IGNORECASE,
+)
 _UUID_PATTERN = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
@@ -200,8 +208,16 @@ def _classify_column(
     # 4. Numerical (only if we don't think it's an ID).
     if inferred in (InferredType.INTEGER, InferredType.FLOAT):
         # Very low-cardinality numeric columns (e.g. rating 1-5) read better
-        # as categorical for dashboard purposes.
-        if unique_count <= 10 and unique_ratio <= _LOW_CARD_RATIO and total >= 20:
+        # as categorical for dashboard purposes. Only small whole-number codes
+        # qualify: a flat rent, loan or headcount repeats too, but it is an
+        # amount, and dropping it silently removed liquidity / leverage.
+        if (
+            unique_count <= 10
+            and unique_ratio <= _LOW_CARD_RATIO
+            and total >= 20
+            and _looks_like_small_code(non_null)
+            and not _QUANTITY_NAME.search(name)
+        ):
             return ColumnClass.CATEGORICAL
         return ColumnClass.NUMERICAL
 
@@ -286,6 +302,17 @@ def _classify_cardinality(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+def _looks_like_small_code(non_null: pd.Series) -> bool:
+    """Whole numbers between 0 and 10, like ratings, levels or flags."""
+    try:
+        values = pd.to_numeric(non_null, errors="coerce").dropna()
+        if values.empty:
+            return False
+        return bool(((values % 1) == 0).all() and values.min() >= 0 and values.max() <= 10)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _all_floats_are_int(non_null: pd.Series) -> bool:
     try:
         sample = non_null.head(500)

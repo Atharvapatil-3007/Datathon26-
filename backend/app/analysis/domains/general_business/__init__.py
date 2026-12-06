@@ -8,7 +8,7 @@ import pandas as pd
 
 from app.analysis.domain_registry import BusinessDomain
 from app.analysis.domains.base import DomainAnalysisResult
-from app.analysis.domains.common import compute_revenue_growth, finalize_domain_result
+from app.analysis.domains.common import compute_revenue_growth, finalize_domain_result, annual_ratio
 from app.analysis.evidence_generator import make_evidence
 from app.analysis.financial_calculator import safe_div, safe_float, safe_pct
 from app.analysis.metric_engine import extract_domain_metrics
@@ -43,19 +43,27 @@ class GeneralBusinessAnalyzer:
             total_exp = (cogs or 0.0) + (opex or 0.0)
 
         cr = safe_div(v.get("current_assets"), v.get("current_liabilities"))
-        de = safe_div(v.get("debt"), v.get("equity"))
-        roa = safe_pct(v.get("net_profit"), v.get("assets"))
-        roe = safe_pct(v.get("net_profit"), v.get("equity"))
+        de_num = v.get("debt") if v.get("debt") is not None else v.get("liabilities")
+        de = safe_div(de_num, v.get("equity")) if (safe_float(v.get("equity")) or 0) > 0 else None
+        f2c = extraction.mapping.field_to_column
+        # Returns use last-12-months profit over average balances.
+        roa_yr = annual_ratio(df, f2c, "net_profit", "assets")
+        roe_yr = annual_ratio(df, f2c, "net_profit", "equity")
+        roa = roa_yr * 100.0 if roa_yr is not None else safe_pct(v.get("net_profit"), v.get("assets"))
+        roe = roe_yr * 100.0 if roe_yr is not None else safe_pct(v.get("net_profit"), v.get("equity"))
+        equity = safe_float(v.get("equity"))
+        if equity is not None and equity <= 0:
+            roe = None  # not meaningful on negative equity
 
         kpis = [
             make_evidence(metric_id="current_ratio", metric_name="Current Ratio", value=cr, unit="ratio",
                           formula="Current Assets / Current Liabilities", reporting_period=period, status=MetricStatus.CALCULATED),
             make_evidence(metric_id="debt_to_equity", metric_name="Debt-to-Equity", value=de, unit="ratio",
-                          formula="Debt / Equity", reporting_period=period, status=MetricStatus.CALCULATED),
+                          formula="Debt (or Total Liabilities) / Equity", reporting_period=period, status=MetricStatus.CALCULATED),
             make_evidence(metric_id="roa", metric_name="Return on Assets (ROA)", value=roa, unit="percent",
-                          formula="(Net Profit / Total Assets) * 100", reporting_period=period, status=MetricStatus.CALCULATED),
+                          formula="(Net Profit, last 12 months / Average Total Assets) * 100", reporting_period=period, status=MetricStatus.CALCULATED),
             make_evidence(metric_id="roe", metric_name="Return on Equity (ROE)", value=roe, unit="percent",
-                          formula="(Net Profit / Equity) * 100", reporting_period=period, status=MetricStatus.CALCULATED),
+                          formula="(Net Profit, last 12 months / Average Equity) * 100", reporting_period=period, status=MetricStatus.CALCULATED),
         ]
 
         return finalize_domain_result(

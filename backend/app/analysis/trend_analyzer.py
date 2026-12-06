@@ -45,6 +45,9 @@ _TARGETS = {
     MetricId.DEPOSITS,
     MetricId.LOANS,
     MetricId.CUSTOMERS,
+    MetricId.CASH,
+    MetricId.INVENTORY,
+    MetricId.CASH_FLOW_OPERATIONS,
 }
 
 

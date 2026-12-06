@@ -50,6 +50,29 @@ def compute_revenue_growth(
     return float((grouped.iloc[-1] - grouped.iloc[0]) / abs(grouped.iloc[0]) * 100.0)
 
 
+def annual_ratio(
+    df: Optional[pd.DataFrame],
+    field_to_col: Dict[str, str],
+    flow_field: str,
+    balance_field: str,
+) -> Optional[float]:
+    """Last-12-months flow / average balance, or ``None`` without dates.
+
+    Keeps turnover and return KPIs on a yearly basis (see ``app.analysis.annualize``).
+    """
+    from app.analysis.annualize import annual_values
+
+    basis = annual_values(
+        df,
+        field_to_col.get("period_date"),
+        {flow_field: field_to_col.get(flow_field)},
+        {balance_field: field_to_col.get(balance_field)},
+    )
+    if basis is None or flow_field not in basis.flows or not basis.balances.get(balance_field):
+        return None
+    return basis.flows[flow_field] / basis.balances[balance_field]
+
+
 def enrich_entity_profitability(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for r in rows:
@@ -94,7 +117,13 @@ def finalize_domain_result(
     v = extraction.values
     entity_rows = enrich_entity_profitability(extraction.entity_rows)
 
+    # ROI on an equity base: last-12-months profit over average equity, and
+    # nothing at all when equity is negative (a loss would read as a return).
+    equity = safe_float(v.get("equity"))
+    annual_roe = extraction.annual_return_on_equity
     profitability = analyze_profitability(
+        annual_roi_pct=annual_roe * 100.0 if (annual_roe is not None and equity and equity > 0) else None,
+        roi_not_meaningful=equity is not None and equity <= 0,
         revenue=revenue,
         direct_costs=direct_costs,
         total_expenses=total_expenses,

@@ -300,7 +300,7 @@ def _build_entity_context(
     label = display_name or row.get("original_filename") or dataset_id
 
     extraction = extract_metrics(profile, df=df)
-    ratios = compute_ratios(extraction.value_map) if extraction.value_map else []
+    ratios = compute_ratios(extraction.value_map, extraction.annual) if extraction.value_map else []
 
     date_column = _find_date_column(profile)
     numerical_names = _numerical_column_names(profile)

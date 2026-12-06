@@ -8,7 +8,7 @@ import pandas as pd
 
 from app.analysis.domain_registry import BusinessDomain
 from app.analysis.domains.base import DomainAnalysisResult
-from app.analysis.domains.common import compute_revenue_growth, finalize_domain_result
+from app.analysis.domains.common import compute_revenue_growth, finalize_domain_result, annual_ratio
 from app.analysis.evidence_generator import make_evidence
 from app.analysis.financial_calculator import safe_div, safe_float, safe_pct
 from app.analysis.metric_engine import extract_domain_metrics
@@ -48,7 +48,10 @@ class TradingAnalyzer:
         realization_pct = safe_pct(realization, revenue) if (realization is not None and revenue and revenue > 0) else None
 
         inv = safe_float(v.get("inventory"))
-        inv_turnover = safe_div(purchase, inv) if (purchase is not None and inv and inv > 0) else None
+        f2c = extraction.mapping.field_to_column
+        inv_turnover = annual_ratio(df, f2c, "purchase_cost" if f2c.get("purchase_cost") else "cogs", "inventory")
+        if inv_turnover is None:
+            inv_turnover = safe_div(purchase, inv) if (purchase is not None and inv and inv > 0) else None
         rec = safe_float(v.get("receivables"))
         pay = safe_float(v.get("payables"))
         debtor_days = (rec / revenue * 365.0) if (rec is not None and revenue and revenue > 0) else None

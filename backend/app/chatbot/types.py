@@ -79,6 +79,9 @@ class ChatIntent(str, Enum):
     COST_ANALYSIS = "cost_analysis"
     CASH_FLOW_ANALYSIS = "cash_flow_analysis"
     DOMAIN_REPORT = "domain_report"
+    FORECAST = "forecast"
+    CASH_RUNWAY = "cash_runway"
+    PERIOD_EXTREME = "period_extreme"   # "which month had the highest revenue?"
 
     # ---- Meta --------------------------------------------------------------
     GREETING = "greeting"

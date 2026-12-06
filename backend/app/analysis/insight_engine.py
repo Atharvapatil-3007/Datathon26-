@@ -140,7 +140,9 @@ def _self_profitability(
     net = ratios.get(MetricId.NET_MARGIN)
     if gross and net and gross.value is not None and net.value is not None:
         gap = gross.value - net.value
-        if gap > 25:
+        # A wide gap is normal for service businesses with healthy profit;
+        # it is only worth chasing when the bottom line is thin.
+        if gap > 25 and net.value < 10:
             b.add_analysis(
                 f"Gross-to-net margin gap of {gap:.1f} pp suggests significant operating "
                 "and non-operating cost drag between top line and bottom line.",
@@ -224,13 +226,33 @@ def _self_trends(b: InsightBundle, trends: Dict[MetricId, TrendResult]) -> None:
 
     profit = trends.get(MetricId.NET_PROFIT)
     if profit and profit.growth_rate is not None and profit.direction == "declining":
-        b.weaknesses.append(f"Net profit trending down ({profit.growth_rate:+.1f}%)")
+        b.weaknesses.append(_profit_decline_text(profit))
         b.add_analysis(
             "Bottom-line profit is trending down while revenue may still be growing \u2014 "
             "cost or interest / tax dynamics warrant attention.",
             related=[MetricId.NET_PROFIT.value],
             priority=Priority.HIGH,
         )
+
+
+def _profit_decline_text(profit: TrendResult) -> str:
+    """A % change from a loss is meaningless (-30K to -117K is not "-288%")."""
+    values = [v for _, v in sorted(profit.period_series.items())]
+    if values and (values[0] <= 0 or values[-1] < 0):
+        first, last = values[0], values[-1]
+        if first < 0 and last < 0:
+            return f"Net loss widened from {_money(-first)} to {_money(-last)} per period"
+        return f"Net profit fell from {_money(first)} to a loss of {_money(-last)} per period"
+    return f"Net profit trending down ({profit.growth_rate:+.1f}%)"
+
+
+def _money(v: float) -> str:
+    a = abs(v)
+    if a >= 1e6:
+        return f"{v / 1e6:.2f}M"
+    if a >= 1e3:
+        return f"{v / 1e3:.1f}K"
+    return f"{v:,.0f}"
 
 
 def _self_banking(

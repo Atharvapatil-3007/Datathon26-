@@ -139,13 +139,15 @@ class TestRatioLookup:
         ctx = build_context(analysis_mode="self_analysis", dataset_id=corporate_dataset_id)
         b = answer(classify("What is our ROA?"), ctx)
         assert b.classification == AnswerClassification.CALCULATED
-        expected = 79.0 / 450.0 * 100.0
+        # A full year of profit over the year's average assets (accuracy audit A3).
+        expected = 79.0 / ((400.0 + 420.0 + 435.0 + 450.0) / 4) * 100.0
         assert abs(_extract_value(b, metric_id="roa") - expected) < 0.05
 
     def test_roe(self, corporate_dataset_id):
         ctx = build_context(analysis_mode="self_analysis", dataset_id=corporate_dataset_id)
         b = answer(classify("What is our ROE?"), ctx)
-        expected = 79.0 / 255.0 * 100.0
+        # A full year of profit over the year's average equity (accuracy audit A3).
+        expected = 79.0 / ((220.0 + 230.0 + 240.0 + 255.0) / 4) * 100.0
         assert abs(_extract_value(b, metric_id="roe") - expected) < 0.05
 
     def test_debt_to_equity(self, corporate_dataset_id):

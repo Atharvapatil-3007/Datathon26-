@@ -216,6 +216,25 @@ _CASH_FLOW_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
+_FORECAST_PATTERNS = re.compile(
+    r"\b(forecast\w*|predict\w*|projection|project(ed)?\s+(revenue|sales|profit|income)|"
+    r"outlook|next\s+(year|12\s+months|quarter)|coming\s+year|future\s+(revenue|sales|profit))\b",
+    re.IGNORECASE,
+)
+
+_RUNWAY_PATTERNS = re.compile(
+    r"\b(runway|run\s+out\s+of\s+(cash|money)|burn\s+rate|cash\s+burn|"
+    r"months?\s+of\s+cash|how\s+long\s+(will|can|does)\s+(our|my|the)?\s*(cash|money)\s+last)\b",
+    re.IGNORECASE,
+)
+
+_EXTREME_PATTERNS = re.compile(
+    r"\b(highest|lowest|best|worst|peak|biggest|smallest|maximum|minimum)\b.*"
+    r"\b(month|quarter|year|period|week|day|date)s?\b"
+    r"|\b(which|what)\s+(month|quarter|year|period)\b.*\b(highest|lowest|best|worst|peak|most|least)\b",
+    re.IGNORECASE,
+)
+
 _COST_ANALYSIS_PATTERNS = re.compile(
     r"\b(construction\s+cost|land\s+(acquisition\s+)?cost|material\s+cost|labour\s+cost|"
     r"cost\s+breakdown|largest\s+cost|cost\s+too\s+high|cost\s+per\s+sq|abnormal\s+expenditure)\b",
@@ -360,6 +379,14 @@ def _pick_intent(
         return ChatIntent.DOMAIN_REPORT
     if _DATASET_OVERVIEW.search(normalized):
         return ChatIntent.DATASET_OVERVIEW
+
+    # Forward-looking and survival questions have their own answers.
+    if _RUNWAY_PATTERNS.search(normalized):
+        return ChatIntent.CASH_RUNWAY
+    if _FORECAST_PATTERNS.search(normalized) and not _SCENARIO_PATTERNS.search(normalized):
+        return ChatIntent.FORECAST
+    if _EXTREME_PATTERNS.search(normalized) and slots.metric_ids:
+        return ChatIntent.PERIOD_EXTREME
 
     # Domain-specific intelligence (scenario, investment decision, projects, costs, cash flow)
     if (

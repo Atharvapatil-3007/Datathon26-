@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 
+from app.analysis.annualize import AnnualBasis
 from app.analysis.metric_registry import get_definition
 from app.analysis.types import (
     LabeledMetric,
@@ -103,7 +104,15 @@ _FORMULAS: List[RatioFormula] = [
     RatioFormula(MetricId.ROE, MetricId.NET_PROFIT, MetricId.EQUITY, multiplier=100.0),
 
     # ----- Solvency / liquidity (raw ratio) -----
-    RatioFormula(MetricId.DEBT_TO_EQUITY, MetricId.DEBT, MetricId.EQUITY),
+    # Most small-business files report total liabilities, not a separate debt
+    # line; fall back to it (a slightly stricter leverage measure) and say so.
+    RatioFormula(
+        MetricId.DEBT_TO_EQUITY,
+        MetricId.DEBT,
+        MetricId.EQUITY,
+        alt_numerator=lambda vm: vm.get(MetricId.LIABILITIES),
+        alt_note="total liabilities / equity (no separate debt figure reported)",
+    ),
     RatioFormula(
         MetricId.CURRENT_RATIO,
         MetricId.CURRENT_ASSETS,
@@ -177,20 +186,104 @@ _FORMULAS: List[RatioFormula] = [
 # ---------------------------------------------------------------------------
 # Public entrypoint
 # ---------------------------------------------------------------------------
+#: Ratios that divide a flow by a balance; they need both on a yearly basis.
+_FLOW_OVER_BALANCE = {
+    MetricId.ROA,
+    MetricId.ROE,
+    MetricId.ASSET_TURNOVER,
+    MetricId.RECEIVABLES_TURNOVER,
+    MetricId.INVENTORY_TURNOVER,
+    MetricId.NIM,
+}
+
+
 def compute_ratios(
     value_map: Dict[MetricId, float],
+    annual: Optional[AnnualBasis] = None,
 ) -> List[LabeledMetric]:
     """Return every ratio for which the required inputs exist.
+
+    ``annual`` (from the metric extractor) puts flow-over-balance ratios on a
+    last-12-months / average-balance basis. Without it those ratios use the
+    dataset totals and say so in their notes.
 
     The result's ``value_map`` is *not* mutated by this call; callers may
     fold computed ratios back in afterwards if they wish.
     """
     out: List[LabeledMetric] = []
     for formula in _FORMULAS:
-        metric = _apply(formula, value_map)
+        if formula.metric_id in _FLOW_OVER_BALANCE:
+            metric = _apply_flow_over_balance(formula, value_map, annual)
+        elif formula.metric_id == MetricId.DEBT_TO_EQUITY and (value_map.get(MetricId.EQUITY) or 0) < 0:
+            metric = _negative_equity(formula, value_map)
+        else:
+            metric = _apply(formula, value_map)
         if metric is not None:
             out.append(metric)
     return out
+
+
+def _negative_equity(formula: RatioFormula, vm: Dict[MetricId, float]) -> Optional[LabeledMetric]:
+    """Leverage on negative equity: no ratio, but say why — it's a red flag."""
+    if vm.get(MetricId.DEBT) is None and vm.get(MetricId.LIABILITIES) is None:
+        return None
+    definition = get_definition(formula.metric_id)
+    return LabeledMetric(
+        metric_id=formula.metric_id,
+        display_name=definition.display_name,
+        value=None,
+        unit=definition.unit,
+        status=MetricStatus.UNAVAILABLE,
+        direction=definition.direction,
+        confidence=0.9,
+        notes=["Equity is negative: liabilities exceed assets, so the business is balance-sheet insolvent "
+               "and a debt-to-equity ratio is not meaningful."],
+    )
+
+
+def _apply_flow_over_balance(
+    formula: RatioFormula, vm: Dict[MetricId, float], annual: Optional[AnnualBasis]
+) -> Optional[LabeledMetric]:
+    if formula.numerator not in vm or formula.denominator not in vm:
+        return None
+    definition = get_definition(formula.metric_id)
+
+    # Returns on negative equity are meaningless (a loss would show as a
+    # positive "return"), so don't publish a number.
+    if formula.denominator == MetricId.EQUITY:
+        avg_equity = annual.balances.get(MetricId.EQUITY) if annual else None
+        if vm[MetricId.EQUITY] <= 0 or (avg_equity is not None and avg_equity <= 0):
+            return LabeledMetric(
+                metric_id=formula.metric_id,
+                display_name=definition.display_name,
+                value=None,
+                unit=definition.unit,
+                status=MetricStatus.UNAVAILABLE,
+                direction=definition.direction,
+                confidence=0.9,
+                notes=["Equity is zero or negative, so a return on equity is not meaningful."],
+            )
+
+    if annual and formula.numerator in annual.flows and formula.denominator in annual.balances:
+        local = dict(vm)
+        local[formula.numerator] = annual.flows[formula.numerator]
+        local[formula.denominator] = annual.balances[formula.denominator]
+        metric = _apply(formula, local)
+        if metric is not None and metric.value is not None:
+            metric.notes = [
+                f"{formula.numerator.value} ({annual.flow_label}) / average {formula.denominator.value}"
+                + ("  × 100" if formula.multiplier == 100.0 else "")
+                + f" — window {annual.window_start} to {annual.window_end}"
+            ]
+        return metric
+
+    metric = _apply(formula, vm)
+    if metric is not None and metric.value is not None:
+        metric.notes = metric.notes + [
+            "Uses the dataset total of the flow and the latest balance; no dates were "
+            "available to put both on a yearly basis."
+        ]
+    return metric
 
 
 # ---------------------------------------------------------------------------
@@ -203,7 +296,10 @@ def _apply(formula: RatioFormula, vm: Dict[MetricId, float]) -> Optional[Labeled
         numerator = formula.alt_numerator(vm)
         used_alt = numerator is not None
     if numerator is None:
-        numerator = _resolve(vm, formula.numerator, formula.alt_numerator)
+        numerator = vm.get(formula.numerator)
+        if numerator is None and formula.alt_numerator is not None:
+            numerator = formula.alt_numerator(vm)
+            used_alt = numerator is not None
     denominator = _resolve(vm, formula.denominator, formula.alt_denominator)
     if numerator is None or denominator is None:
         return None

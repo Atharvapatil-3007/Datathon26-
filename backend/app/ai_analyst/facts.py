@@ -146,6 +146,62 @@ def check_grounding(texts: Iterable[str], index: NumberIndex) -> Dict[str, Any]:
     return {"numbers_checked": checked, "unverified": unverified[:12], "grounded": not unverified}
 
 
+# ---------------------------------------------------------------------------
+# Wording check: "doubled", "tripled", "halved" must match the real change
+# ---------------------------------------------------------------------------
+_MULTIPLIER_WORDS = {
+    "doubled": (1.8, 2.25), "doubling": (1.8, 2.25),
+    "tripled": (2.6, 3.4), "trebled": (2.6, 3.4),
+    "quadrupled": (3.5, 4.5),
+    "halved": (0.4, 0.6),
+}
+_METRIC_WORDS = {
+    "revenue": "revenue", "sales": "revenue", "turnover": "revenue",
+    "net profit": "net_profit", "profit": "net_profit", "earnings": "net_profit",
+    "customers": "customers", "cash": "cash",
+    "expenses": "operating_expenses", "costs": "operating_expenses",
+}
+_CLAIM = re.compile(
+    r"\b(?P<m1>revenue|sales|turnover|net profit|profit|earnings|customers|cash|expenses|costs)\b[^.;]{0,40}?"
+    r"\b(?P<w1>doubled|doubling|tripled|trebled|quadrupled|halved)\b"
+    r"|\b(?P<w2>doubled|tripled|trebled|quadrupled|halved)\b\s+(?:its\s+|their\s+|the\s+)?"
+    r"(?P<m2>revenue|sales|turnover|net profit|profit|earnings|customers|cash|expenses|costs)\b",
+    re.I,
+)
+
+
+def growth_ratios(analysis: Dict[str, Any]) -> Dict[str, float]:
+    """``{metric_id: last / first}`` from the period series in the analysis."""
+    out: Dict[str, float] = {}
+    sources = list(analysis.get("metrics") or []) + list((analysis.get("primary_entity") or {}).get("metrics") or [])
+    for m in sources:
+        series = m.get("period_series") or {}
+        mid = m.get("metric_id")
+        if not mid or mid in out or not isinstance(series, dict) or len(series) < 2:
+            continue
+        keys = sorted(series)
+        first, last = series[keys[0]], series[keys[-1]]
+        if isinstance(first, (int, float)) and isinstance(last, (int, float)) and first > 0 and last >= 0:
+            out[mid] = last / first
+    return out
+
+
+def check_multiplier_claims(texts: Iterable[str], growth: Dict[str, float]) -> List[str]:
+    """Phrases like "doubled revenue" that contradict the data's own change."""
+    bad: List[str] = []
+    for text in texts:
+        for m in _CLAIM.finditer(text or ""):
+            word = (m.group("w1") or m.group("w2")).lower()
+            metric = _METRIC_WORDS[(m.group("m1") or m.group("m2")).lower()]
+            ratio = growth.get(metric)
+            lo, hi = _MULTIPLIER_WORDS[word]
+            if ratio is not None and not (lo <= ratio <= hi):
+                note = f"'{m.group(0).strip()}' (actual change x{ratio:.2f})"
+                if note not in bad:
+                    bad.append(note)
+    return bad
+
+
 def iter_strings(value: Any) -> Iterable[str]:
     """Yield every string inside a nested JSON-like structure."""
     if isinstance(value, str):
@@ -409,6 +465,38 @@ def analysis_facts(analysis: Dict[str, Any], index: NumberIndex) -> str:
         for r in risks[:12]:
             lines.append(f"- [{r.get('severity')}] {r.get('title')}: {r.get('description')}")
             index.add_text(f"{r.get('title')} {r.get('description')}")
+
+    survival = analysis.get("survival") or {}
+    if survival.get("cash") is not None or survival.get("negative_equity"):
+        lines.append("")
+        lines.append("### Survival check (cash runway and solvency)")
+        if survival.get("runway_months") is not None:
+            lines.append(
+                f"- Cash runway: {survival['runway_months']:.2f} months "
+                f"(cash {fmt_num(survival.get('cash'))}, burn {fmt_num(survival.get('monthly_burn'))} per month)"
+            )
+            index.add(survival["runway_months"])
+            index.add(survival.get("monthly_burn"))
+        elif survival.get("monthly_burn") is not None and survival["monthly_burn"] <= 0:
+            lines.append("- Not burning cash: recent periods were profitable / cash-generative.")
+        if survival.get("negative_equity"):
+            lines.append(f"- NEGATIVE EQUITY: {fmt_num(survival.get('equity'))} (liabilities exceed assets).")
+        for key in ("inventory_change_pct", "revenue_change_pct"):
+            if survival.get(key) is not None:
+                lines.append(f"- {key.replace('_', ' ')}: {survival[key]:+.1f}%")
+                index.add(survival[key])
+
+    fc = ((analysis.get("forecasting") or {}).get("primary") or {}).get("revenue") or {}
+    if fc.get("status") == "estimated" and fc.get("periods"):
+        base = (fc.get("scenarios") or {}).get("base") or []
+        lines.append("")
+        lines.append("### Revenue forecast (estimate, 12-month totals)")
+        if fc.get("last_12_months_actual") is not None:
+            lines.append(f"- Last 12 months actual: {fmt_num(fc['last_12_months_actual'])}")
+            index.add(fc["last_12_months_actual"])
+        for period, value in list(zip(fc["periods"], base))[:2]:
+            lines.append(f"- {period} (base case): {fmt_num(value)}")
+            index.add(value)
 
     for section, title in (("insights", "Engine insights"), ("recommendations", "Engine recommendations")):
         items = analysis.get(section) or []

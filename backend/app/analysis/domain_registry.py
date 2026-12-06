@@ -124,7 +124,7 @@ def _common_financial_fields() -> Dict[str, CanonicalFieldDef]:
             "Direct Costs / COGS",
             "currency",
             required=False,
-            patterns=_pat("cogs", "cost of goods sold", "cost of goods", "cost of sales", "direct costs", "direct cost"),
+            patterns=_pat("cogs", "cost of goods sold", "cost of goods", "cost of sales", "cost of revenue", "cost of revenues", "direct costs", "direct cost"),
             description="Direct costs attributable to goods or services sold",
         ),
         "gross_profit": CanonicalFieldDef(

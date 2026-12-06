@@ -71,6 +71,8 @@ def analyze_profitability(
     reported_gross_profit: Optional[float] = None,
     reported_net_profit: Optional[float] = None,
     investment_base: Optional[float] = None,
+    annual_roi_pct: Optional[float] = None,
+    roi_not_meaningful: bool = False,
     fixed_costs: Optional[float] = None,
     avg_selling_price: Optional[float] = None,
     variable_cost_per_unit: Optional[float] = None,
@@ -105,6 +107,12 @@ def analyze_profitability(
     roi_base = safe_float(investment_base) or safe_float(total_expenses)
     roi_status = MetricStatus.CALCULATED if investment_base else MetricStatus.ESTIMATED
     roi_pct = calc_roi(np_val, roi_base)
+    roi_formula = "(Net Profit / Total Invested Capital) * 100"
+    if roi_not_meaningful:
+        roi_pct = None  # e.g. negative equity: a loss would read as a positive return
+    elif annual_roi_pct is not None:
+        roi_pct = annual_roi_pct
+        roi_formula = "(Net Profit, last 12 months / Average Equity) * 100"
 
     # Break-even sales volume (revenue & units if unit economics available)
     be_units = calc_break_even_units(fixed_costs, avg_selling_price, variable_cost_per_unit)
@@ -181,7 +189,7 @@ def analyze_profitability(
             metric_name="Return on Investment (ROI)",
             value=roi_pct,
             unit="percent",
-            formula="(Net Profit / Total Invested Capital) * 100",
+            formula=roi_formula,
             reporting_period=reporting_period,
             status=roi_status,
             assumptions=[] if investment_base else ["Total expenditure used as capital base where explicit equity/investment was absent."],

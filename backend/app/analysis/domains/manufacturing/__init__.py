@@ -8,7 +8,7 @@ import pandas as pd
 
 from app.analysis.domain_registry import BusinessDomain
 from app.analysis.domains.base import DomainAnalysisResult
-from app.analysis.domains.common import compute_revenue_growth, finalize_domain_result
+from app.analysis.domains.common import compute_revenue_growth, finalize_domain_result, annual_ratio
 from app.analysis.evidence_generator import make_evidence
 from app.analysis.financial_calculator import safe_div, safe_float, safe_pct
 from app.analysis.metric_engine import extract_domain_metrics
@@ -56,7 +56,11 @@ class ManufacturingAnalyzer:
             cap_util = safe_pct(units, v["capacity_units"])
 
         inv = safe_float(v.get("inventory"))
-        inv_turnover = safe_div(prod_cost, inv) if (prod_cost is not None and inv and inv > 0) else None
+        inv_turnover = None
+        if not parts:  # production cost is the COGS column itself
+            inv_turnover = annual_ratio(df, extraction.mapping.field_to_column, "cogs", "inventory")
+        if inv_turnover is None:
+            inv_turnover = safe_div(prod_cost, inv) if (prod_cost is not None and inv and inv > 0) else None
         scrap_cost = safe_float(v.get("scrap_cost"))
         scrap_rate = safe_pct(scrap_cost, prod_cost or revenue)
         prod_eff = (100.0 - scrap_rate) if scrap_rate is not None else None

@@ -68,6 +68,13 @@ class InvestmentEvaluation:
         }
 
 
+def _missing_inputs_text(domain: BusinessDomain) -> str:
+    """What to supply for a full NPV / IRR check, in the domain's own terms."""
+    if domain == BusinessDomain.REAL_ESTATE:
+        return "Supply the proposed project capex, land cost and a multi-period cash flow schedule for full NPV/IRR verification."
+    return "Supply the proposed investment amount and a multi-period cash flow schedule for full NPV/IRR verification."
+
+
 def evaluate_investment_decision(
     domain: BusinessDomain,
     *,
@@ -191,7 +198,7 @@ def evaluate_investment_decision(
             missing_information=missing,
             conditions_to_change=[
                 "Provide full cost, net profit, cash balance, and debt records.",
-                "Provide proposed project capex, land cost, and projected cash flow schedule.",
+                _missing_inputs_text(domain),
             ],
             capacity_assessment={"available_liquidity": available_liquidity},
             confidence="low",
@@ -290,7 +297,7 @@ def evaluate_investment_decision(
     if de_ratio is not None and de_ratio > 1.5:
         conditions.append("Reduce debt-to-equity below 1.5x or secure non-recourse equity partner funding.")
     if missing:
-        conditions.append("Supply missing project capex, land cost, and multi-period cash flow schedule for full NPV/IRR verification.")
+        conditions.append(_missing_inputs_text(domain))
 
     supporting = {
         "revenue": revenue,

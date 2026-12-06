@@ -112,7 +112,10 @@ def generate_domain_recommendations(
                 )
             )
 
-    if investment:
+    # A capital-allocation stance only helps when an investment was proposed,
+    # or when the answer is "don't invest now" (that is worth knowing anyway).
+    nothing_proposed = investment is not None and not investment.required_investment
+    if investment and not (nothing_proposed and investment.decision == "INVEST WITH CAUTION"):
         recs.append(
             ActionRecommendation(
                 title=f"Capital allocation stance: {investment.decision}",

@@ -86,9 +86,18 @@ def run_scenario(
     base_inv = safe_float(derived.get("investment_base")) or base_total_exp
     base_roi = calc_roi(base_np, base_inv) if base_inv > 0 else None
 
+    # One cost model for baseline and projection, so revenue - expenditure is
+    # always the net profit:
+    #   direct costs  (vary with volume), overheads (fixed), and
+    #   other costs   = whatever sits between reported expenses and reported
+    #                   net profit (interest, tax, ...), held constant.
+    overheads = max(0.0, base_total_exp - base_constr)
+    other_costs = base_rev - base_np - base_constr - overheads
+    base_all_in = base_constr + overheads + other_costs  # == base_rev - base_np
+
     # Break-even baseline
     base_vc_ratio = safe_div(base_constr, base_rev) if base_rev > 0 else None
-    base_fixed = max(0.0, base_total_exp - base_constr)
+    base_fixed = max(0.0, overheads + other_costs)
     base_be = (
         calc_break_even_revenue(base_fixed, 1.0 - base_vc_ratio)
         if base_vc_ratio is not None and base_vc_ratio < 1.0
@@ -96,16 +105,23 @@ def run_scenario(
     )
 
     assumptions: List[str] = []
+    if abs(other_costs) > 0.005 * max(base_rev, 1.0):
+        assumptions.append(
+            f"Costs outside reported expenses (interest, tax, other: {other_costs:,.2f}) are held constant."
+        )
 
     # Apply revenue shocks (price * velocity)
     price_factor = 1.0 + params.selling_price_change_pct / 100.0
     vol_factor = 1.0 + params.sales_velocity_change_pct / 100.0
     proj_rev = max(0.0, base_rev * price_factor * vol_factor)
 
-    # Apply construction / direct cost shock (scales with volume if velocity drops? keep conservative: unit cost * base/vol)
+    # Direct costs follow volume (fewer units sold -> fewer units bought), except
+    # in real estate, where "velocity" is how fast already-built units sell.
     cost_factor = 1.0 + params.construction_cost_change_pct / 100.0
-    proj_constr = base_constr * cost_factor
-    other_exp = max(0.0, base_total_exp - base_constr)
+    volume_scales_cost = domain != BusinessDomain.REAL_ESTATE
+    proj_constr = base_constr * cost_factor * (vol_factor if volume_scales_cost else 1.0)
+    if volume_scales_cost and params.sales_velocity_change_pct != 0 and base_constr > 0:
+        assumptions.append("Direct costs move with sales volume; overheads stay fixed.")
 
     # Interest rate increase on existing debt
     extra_interest = 0.0
@@ -125,21 +141,21 @@ def run_scenario(
     # Delay holding cost (~0.8% of annual/project overhead + interest per month of delay)
     delay_cost = 0.0
     if params.delay_months > 0:
-        monthly_carry = (other_exp + base_interest) / 12.0 if (other_exp + base_interest) > 0 else base_total_exp * 0.005
+        monthly_carry = (overheads + base_interest) / 12.0 if (overheads + base_interest) > 0 else base_total_exp * 0.005
         delay_cost = monthly_carry * params.delay_months
         assumptions.append(
             f"{params.delay_months}-month completion delay adds carrying/overhead cost of {delay_cost:,.2f}."
         )
 
-    proj_exp = proj_constr + other_exp + extra_interest + delay_cost
-    proj_np = proj_rev - proj_exp
+    proj_all_in = proj_constr + overheads + other_costs + extra_interest + delay_cost
+    proj_np = proj_rev - proj_all_in
     proj_margin = safe_pct(proj_np, proj_rev) if proj_rev > 0 else None
 
-    proj_inv = base_inv + max(0.0, params.additional_land_cost) + max(0.0, proj_exp - base_total_exp)
+    proj_inv = base_inv + max(0.0, params.additional_land_cost) + max(0.0, proj_all_in - base_all_in)
     proj_roi = calc_roi(proj_np, proj_inv) if proj_inv > 0 else None
 
     proj_vc_ratio = safe_div(proj_constr, proj_rev) if proj_rev > 0 else None
-    proj_fixed = max(0.0, proj_exp - proj_constr)
+    proj_fixed = max(0.0, overheads + other_costs + extra_interest + delay_cost)
     proj_be = (
         calc_break_even_revenue(proj_fixed, 1.0 - proj_vc_ratio)
         if proj_vc_ratio is not None and proj_vc_ratio < 1.0
@@ -164,7 +180,7 @@ def run_scenario(
 
     baseline = {
         "expected_revenue": round(base_rev, 2),
-        "total_expenditure": round(base_total_exp, 2),
+        "total_expenditure": round(base_all_in, 2),
         "net_profit": round(base_np, 2),
         "profit_margin_pct": round(base_margin, 2) if base_margin is not None else None,
         "break_even_revenue": round(base_be, 2) if base_be is not None else None,
@@ -175,7 +191,7 @@ def run_scenario(
     }
     projected = {
         "expected_revenue": round(proj_rev, 2),
-        "total_expenditure": round(proj_exp, 2),
+        "total_expenditure": round(proj_all_in, 2),
         "net_profit": round(proj_np, 2),
         "profit_margin_pct": round(proj_margin, 2) if proj_margin is not None else None,
         "break_even_revenue": round(proj_be, 2) if proj_be is not None else None,

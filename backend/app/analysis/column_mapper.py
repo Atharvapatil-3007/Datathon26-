@@ -174,8 +174,11 @@ def map_columns_for_domain(
 
         top = candidates[0]
         second = candidates[1] if len(candidates) > 1 else None
+        # Ambiguous = a weak match, or two fields scoring nearly the same. A
+        # single clear candidate (e.g. a column literally called "date") is not.
         is_ambiguous = (
-            top.confidence < 0.78
+            top.confidence < 0.6
+            or (second is not None and top.confidence < 0.78)
             or (second is not None and (top.confidence - second.confidence) < 0.08)
         )
         status = "ambiguous" if is_ambiguous else "mapped"

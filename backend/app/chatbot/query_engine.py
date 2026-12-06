@@ -13,6 +13,8 @@ customer-facing prose.
 
 from __future__ import annotations
 
+import re
+
 import math
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -160,6 +162,9 @@ def answer(query: ClassifiedQuery, context: ChatContext) -> EvidenceBundle:
         ChatIntent.COST_ANALYSIS: _handle_cost_analysis,
         ChatIntent.CASH_FLOW_ANALYSIS: _handle_cash_flow_analysis,
         ChatIntent.DOMAIN_REPORT: _handle_domain_report,
+        ChatIntent.FORECAST: _handle_forecast,
+        ChatIntent.CASH_RUNWAY: _handle_cash_runway,
+        ChatIntent.PERIOD_EXTREME: _handle_period_extreme,
         ChatIntent.UNSUPPORTED: _handle_unsupported,
         ChatIntent.UNRELATED: _handle_unsupported,
     }
@@ -1933,6 +1938,151 @@ def _mode_mismatch(intent: ChatIntent, expected: str) -> EvidenceBundle:
             f"That question requires {expected}, which is not the mode you have open. "
             "Switch modes and re-run the analysis to answer it."
         ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Handlers — forecast, cash runway, best / worst period
+# ---------------------------------------------------------------------------
+def _handle_forecast(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceBundle:
+    ar = ctx.analysis_result
+    per_metric = ((ar.forecasting or {}).get("primary") or {}) if ar else {}
+    wanted = query.slots.metric_ids[0] if query.slots.metric_ids else "revenue"
+    fc = per_metric.get(wanted) or per_metric.get("revenue")
+    if not fc:
+        return _empty_bundle(
+            ChatIntent.FORECAST,
+            "A forecast needs at least three dated periods of a positive figure such as revenue; "
+            "this dataset doesn't have them.",
+        )
+    metric = fc.get("metric") if wanted not in per_metric else wanted
+    label = METRIC_REGISTRY[MetricId(wanted if wanted in per_metric else "revenue")].display_name
+    if fc.get("status") != "estimated":
+        return _empty_bundle(ChatIntent.FORECAST, (fc.get("assumptions") or ["No forecast is available."])[0])
+
+    unit = MetricUnit.CURRENCY
+    evidence: List[ChatEvidence] = []
+    if fc.get("last_12_months_actual") is not None:
+        evidence.append(ChatEvidence(
+            label=f"{label} — last 12 months (actual)", value=fc["last_12_months_actual"],
+            display_value=_format_value(fc["last_12_months_actual"], unit), metric_id=wanted,
+            unit=unit.value, source="forecasting_engine", status=AnswerClassification.REPORTED,
+        ))
+    base = (fc.get("scenarios") or {}).get("base") or []
+    for period, value in list(zip(fc.get("periods") or [], base))[:3]:
+        evidence.append(ChatEvidence(
+            label=f"{label} — {period} (forecast, base case)", value=value,
+            display_value=_format_value(value, unit), metric_id=wanted, period=period,
+            unit=unit.value, source="forecasting_engine", status=AnswerClassification.ESTIMATED,
+        ))
+    low = (fc.get("scenarios") or {}).get("pessimistic") or []
+    high = (fc.get("scenarios") or {}).get("optimistic") or []
+    notes = list(fc.get("assumptions") or [])
+    if low and high and fc.get("periods"):
+        notes.insert(0, f"Range for {fc['periods'][0]}: {_format_value(low[0], unit)} (pessimistic) "
+                        f"to {_format_value(high[0], unit)} (optimistic).")
+    bt = fc.get("backtest")
+    if bt and bt.get("error_pct") is not None:
+        notes.append(f"Back-test ({bt['method']}): predicted {_format_value(bt['predicted'], unit)} vs "
+                     f"actual {_format_value(bt['actual'], unit)} ({bt['error_pct']:+.1f}% error).")
+    return EvidenceBundle(
+        intent=ChatIntent.FORECAST,
+        classification=AnswerClassification.ESTIMATED,
+        confidence=ConfidenceLevel.MEDIUM,
+        headline=(
+            f"{label} forecast in 12-month totals, assuming the historical growth of "
+            f"{fc.get('annualized_historical_growth_pct', 0):+.1f}% a year continues."
+        ),
+        evidence=evidence,
+        calculations=[CalculationTrace(
+            formula="per-period growth fitted to history, projected period by period and summed per 12 months",
+            result=base[0] if base else None,
+            explanation=f"Method: {fc.get('method')}; {fc.get('source_observations')} observations.",
+        )],
+        notes=notes,
+        metric_hint=metric,
+    )
+
+
+def _handle_cash_runway(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceBundle:
+    ar = ctx.analysis_result
+    surv = (ar.survival or {}) if ar else {}
+    cash, burn, runway = surv.get("cash"), surv.get("monthly_burn"), surv.get("runway_months")
+    if cash is None:
+        return _empty_bundle(ChatIntent.CASH_RUNWAY, "Runway needs a cash balance, and this dataset has no cash column.")
+    if burn is None:
+        return _empty_bundle(
+            ChatIntent.CASH_RUNWAY,
+            "Runway needs dated profit or operating cash flow to measure the monthly burn; this dataset doesn't have it.",
+        )
+    unit = MetricUnit.CURRENCY
+    evidence = [
+        ChatEvidence(label="Cash (latest)", value=cash, display_value=_format_value(cash, unit),
+                     metric_id="cash", unit=unit.value, source="survival_check", status=AnswerClassification.REPORTED),
+        ChatEvidence(label=f"Monthly burn ({surv.get('burn_basis')}, average of last 3 periods)", value=burn,
+                     display_value=_format_value(burn, unit), unit=unit.value, source="survival_check",
+                     status=AnswerClassification.CALCULATED),
+    ]
+    if burn <= 0:
+        headline = (f"The business is not burning cash: it generated about {_format_value(-burn, unit)} "
+                    "a month recently, so cash isn't running down.")
+        calcs: List[CalculationTrace] = []
+    else:
+        days = runway * 30.4
+        span = f"about {runway:.1f} months" if runway >= 1 else f"about {max(1, round(days))} day(s)"
+        headline = f"Cash runway is {span}: {_format_value(cash, unit)} of cash at a burn of {_format_value(burn, unit)} a month."
+        evidence.append(ChatEvidence(label="Runway (months)", value=runway, display_value=f"{runway:.2f}",
+                                     source="survival_check", status=AnswerClassification.CALCULATED))
+        calcs = [CalculationTrace(formula="cash / monthly burn", result=runway,
+                                  explanation="Burn = average loss (or operating cash outflow) of the last 3 periods, per month.")]
+    notes = []
+    if surv.get("negative_equity"):
+        notes.append("Equity is negative: liabilities exceed assets.")
+    return EvidenceBundle(
+        intent=ChatIntent.CASH_RUNWAY,
+        classification=AnswerClassification.CALCULATED,
+        confidence=ConfidenceLevel.HIGH,
+        headline=headline,
+        evidence=evidence,
+        calculations=calcs,
+        notes=notes,
+        metric_hint="cash",
+    )
+
+
+_LOW_WORDS = re.compile(r"\b(lowest|worst|smallest|minimum|least)\b", re.IGNORECASE)
+
+
+def _handle_period_extreme(query: ClassifiedQuery, ctx: ChatContext) -> EvidenceBundle:
+    metric_id = _metric_id_from_value(query.slots.metric_ids[0]) if query.slots.metric_ids else None
+    if metric_id is None:
+        return _empty_bundle(ChatIntent.PERIOD_EXTREME, "Which metric should I look at?")
+    entity_ctx = _entity_for(query.slots.entity, ctx) or ctx.primary
+    trend = entity_ctx.trends.get(metric_id) or _derive_trend(entity_ctx, metric_id)
+    if trend is None or not trend.period_series:
+        return _empty_bundle(
+            ChatIntent.PERIOD_EXTREME,
+            f"I don't have dated values for {METRIC_REGISTRY[metric_id].display_name} to compare periods.",
+        )
+    lowest = bool(_LOW_WORDS.search(query.original_text))
+    period, value = (min if lowest else max)(trend.period_series.items(), key=lambda kv: kv[1])
+    unit = _def_unit(metric_id)
+    name = METRIC_REGISTRY[metric_id].display_name
+    word = "lowest" if lowest else "highest"
+    others = sorted(trend.period_series.items(), key=lambda kv: kv[1], reverse=not lowest)[:3]
+    evidence = [
+        ChatEvidence(label=f"{name} — {p}", value=v, display_value=_format_value(v, unit), metric_id=metric_id.value,
+                     period=p, unit=unit.value, source="trend_analyzer", status=AnswerClassification.REPORTED)
+        for p, v in others
+    ]
+    return EvidenceBundle(
+        intent=ChatIntent.PERIOD_EXTREME,
+        classification=AnswerClassification.REPORTED,
+        confidence=ConfidenceLevel.HIGH,
+        headline=f"The {word} {name.lower()} was {_format_value(value, unit)} in the period ending {period} "
+                 f"(out of {trend.period_count} periods).",
+        evidence=evidence,
+        metric_hint=metric_id.value,
     )
 
 
