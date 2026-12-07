@@ -54,6 +54,8 @@ export class ApiError extends Error {
 // ---------------------------------------------------------------------------
 // Low-level fetch helper
 // ---------------------------------------------------------------------------
+const API_BASE_URL = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
+
 async function request<T>(
   path: string,
   init: RequestInit = {},
@@ -62,7 +64,7 @@ async function request<T>(
   let response: Response;
   try {
     const token = await getAccessToken();
-    response = await fetch(path, {
+    response = await fetch(`${API_BASE_URL}${path}`, {
       ...init,
       signal,
       headers: {

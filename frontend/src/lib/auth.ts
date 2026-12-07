@@ -130,8 +130,7 @@ export function initAuth(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
       try {
-        const res = await fetch("/api/v1/auth/config", { headers: { Accept: "application/json" } });
-        if (!res.ok) throw new Error(`status ${res.status}`);
+        const res = await fetch(`${import.meta.env.VITE_API_URL ?? ""}/api/v1/auth/config`, { headers: { Accept: "application/json" } });
         config = (await res.json()) as AuthConfig;
       } catch {
         initPromise = null; // allow a retry
